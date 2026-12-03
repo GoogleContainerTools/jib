@@ -14,7 +14,7 @@ buildscript {
     mavenCentral()
   }
   dependencies {
-    classpath 'com.google.cloud.tools:jib-core:0.28.2'
+    classpath 'com.google.cloud.tools:jib-core:0.28.3'
   }
 }
 
