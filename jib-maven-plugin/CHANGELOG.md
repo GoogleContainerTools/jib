@@ -8,7 +8,11 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 ### Fixed
-- fix: do not send OAuth2 refresh tokens over plain HTTP unless `sendCredentialsOverHttp` is set (`-DsendCredentialsOverHttp=true`)
+
+## 3.5.3
+
+### Fixed
+- fix: do not send OAuth2 refresh tokens over plain HTTP unless `sendCredentialsOverHttp` is set (`-DsendCredentialsOverHttp=true`) (#4542)
 
 ## 3.5.2
 
