@@ -230,6 +230,24 @@ public class JibExtensionTest {
   }
 
   @Test
+  public void testContainer_environmentProviderWithoutValue() {
+    testJibExtension.container(
+        container -> container.setEnvironment(fakeProject.getProviders().provider(() -> null)));
+    assertThat(testJibExtension.getContainer().getEnvironment()).isEmpty();
+  }
+
+  @Test
+  public void testContainer_environmentPropertyOverridesProvider() {
+    testJibExtension.container(
+        container ->
+            container.setEnvironment(
+                fakeProject.getProviders().provider(() -> ImmutableMap.of("var1", "provider"))));
+    System.setProperty("jib.container.environment", "var1=property");
+    assertThat(testJibExtension.getContainer().getEnvironment())
+        .containsExactly("var1", "property");
+  }
+
+  @Test
   public void testSetFormat() {
     testJibExtension.container(
         container -> {
