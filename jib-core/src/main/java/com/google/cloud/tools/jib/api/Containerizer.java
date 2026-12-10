@@ -23,16 +23,16 @@ import com.google.cloud.tools.jib.configuration.ImageConfiguration;
 import com.google.cloud.tools.jib.docker.CliDockerClient;
 import com.google.cloud.tools.jib.docker.DockerClientResolver;
 import com.google.cloud.tools.jib.event.EventHandlers;
+import com.google.cloud.tools.jib.filesystem.FileOperations;
 import com.google.cloud.tools.jib.filesystem.XdgDirectories;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.ArrayListMultimap;
 import com.google.common.collect.ImmutableListMultimap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ListMultimap;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -218,8 +218,9 @@ public class Containerizer {
 
   /**
    * Sets the directory to use for caching application layers. This cache can be shared between
-   * multiple images. If not set, a temporary directory will be used as the application layers
-   * cache. This directory can be the same directory used for {@link #setBaseImageLayersCache}.
+   * multiple images. If not set, a subdirectory in the user cache home ({@link
+   * #DEFAULT_BASE_CACHE_DIRECTORY}) will be used as the application layers cache. This directory
+   * can be the same directory used for {@link #setBaseImageLayersCache}.
    *
    * @param cacheDirectory the cache directory
    * @return this
@@ -356,12 +357,17 @@ public class Containerizer {
   }
 
   Path getApplicationLayersCacheDirectory() throws CacheDirectoryCreationException {
+    return getApplicationLayersCacheDirectory(DEFAULT_BASE_CACHE_DIRECTORY);
+  }
+
+  @VisibleForTesting
+  Path getApplicationLayersCacheDirectory(Path defaultCacheHome)
+      throws CacheDirectoryCreationException {
     if (applicationLayersCacheDirectory == null) {
-      // Create a directory in temp if application layers cache directory is not set.
       try {
-        Path tmp = Paths.get(System.getProperty("java.io.tmpdir"));
-        applicationLayersCacheDirectory = tmp.resolve(DEFAULT_APPLICATION_CACHE_DIRECTORY_NAME);
-        Files.createDirectories(applicationLayersCacheDirectory);
+        applicationLayersCacheDirectory =
+            FileOperations.createOwnerOnlyDirectories(
+                defaultCacheHome.resolve(DEFAULT_APPLICATION_CACHE_DIRECTORY_NAME));
       } catch (IOException ex) {
         throw new CacheDirectoryCreationException(ex);
       }

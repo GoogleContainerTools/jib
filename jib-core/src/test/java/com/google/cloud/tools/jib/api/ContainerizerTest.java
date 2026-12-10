@@ -24,14 +24,20 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
 import org.junit.Assert;
+import org.junit.Assume;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.mockito.Mockito;
 
 /** Tests for {@link Containerizer}. */
 public class ContainerizerTest {
+
+  @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
 
   @Test
   public void testTo() throws CacheDirectoryCreationException, InvalidImageReferenceException {
@@ -130,8 +136,58 @@ public class ContainerizerTest {
     Containerizer containerizer = Containerizer.to(RegistryImage.named("registry/image"));
     Path applicationLayersCache = containerizer.getApplicationLayersCacheDirectory();
     Path expectedCacheDir =
-        Paths.get(System.getProperty("java.io.tmpdir"))
-            .resolve("jib-core-application-layers-cache");
+        Containerizer.DEFAULT_BASE_CACHE_DIRECTORY.resolve(
+            Containerizer.DEFAULT_APPLICATION_CACHE_DIRECTORY_NAME);
     Assert.assertTrue(Files.isSameFile(expectedCacheDir, applicationLayersCache));
+  }
+
+  @Test
+  public void testGetApplicationLayersCacheDirectory_createsDirectory()
+      throws InvalidImageReferenceException, CacheDirectoryCreationException, IOException {
+    Path cacheHome = temporaryFolder.newFolder("cache-home").toPath();
+    Containerizer containerizer = Containerizer.to(RegistryImage.named("registry/image"));
+
+    Path applicationLayersCache = containerizer.getApplicationLayersCacheDirectory(cacheHome);
+
+    Path expectedCacheDir =
+        cacheHome.resolve(Containerizer.DEFAULT_APPLICATION_CACHE_DIRECTORY_NAME);
+    Assert.assertEquals(expectedCacheDir, applicationLayersCache);
+    Assert.assertTrue(Files.isDirectory(applicationLayersCache));
+  }
+
+  @Test
+  public void testGetApplicationLayersCacheDirectory_setsOwnerOnlyPermissions()
+      throws InvalidImageReferenceException, CacheDirectoryCreationException, IOException {
+    Path cacheHome = temporaryFolder.newFolder("cache-home").toPath();
+    Assume.assumeTrue(cacheHome.getFileSystem().supportedFileAttributeViews().contains("posix"));
+    Containerizer containerizer = Containerizer.to(RegistryImage.named("registry/image"));
+
+    Path applicationLayersCache = containerizer.getApplicationLayersCacheDirectory(cacheHome);
+
+    Assert.assertEquals(
+        PosixFilePermissions.fromString("rwx------"),
+        Files.getPosixFilePermissions(applicationLayersCache));
+  }
+
+  @Test
+  public void testGetApplicationLayersCacheDirectory_rejectsSymbolicLink()
+      throws InvalidImageReferenceException, IOException {
+    Path cacheHome = temporaryFolder.newFolder("cache-home").toPath();
+    // Gate on POSIX because unprivileged symlink creation is not guaranteed on Windows.
+    Assume.assumeTrue(cacheHome.getFileSystem().supportedFileAttributeViews().contains("posix"));
+    Path externalTarget = temporaryFolder.newFolder("external").toPath();
+    Path symlink = cacheHome.resolve(Containerizer.DEFAULT_APPLICATION_CACHE_DIRECTORY_NAME);
+    Files.createSymbolicLink(symlink, externalTarget);
+    Containerizer containerizer = Containerizer.to(RegistryImage.named("registry/image"));
+
+    CacheDirectoryCreationException exception =
+        Assert.assertThrows(
+            CacheDirectoryCreationException.class,
+            () -> containerizer.getApplicationLayersCacheDirectory(cacheHome));
+    Assert.assertNotNull(exception.getCause());
+    Assert.assertNotNull(exception.getCause().getMessage());
+    Assert.assertTrue(
+        exception.getCause().getMessage(),
+        exception.getCause().getMessage().contains("symbolic link"));
   }
 }
