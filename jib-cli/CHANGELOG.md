@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 ### Changed
+- Changed the default project cache directory from `java.io.tmpdir` to a user-private subdirectory under the XDG cache home (`Containerizer.DEFAULT_BASE_CACHE_DIRECTORY`) with owner-only permissions on POSIX filesystems. (#4557)
 
 ### Fixed
 

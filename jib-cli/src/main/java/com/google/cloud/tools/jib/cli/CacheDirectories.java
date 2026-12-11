@@ -16,13 +16,14 @@
 
 package com.google.cloud.tools.jib.cli;
 
+import com.google.cloud.tools.jib.api.Containerizer;
+import com.google.cloud.tools.jib.filesystem.FileOperations;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Charsets;
 import com.google.common.base.Preconditions;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Optional;
@@ -38,26 +39,53 @@ public class CacheDirectories {
   private final Path projectCache;
 
   /**
-   * Create a caches helper for cli cache locations.
+   * Creates a caches helper for CLI cache locations, creating the default project cache directory
+   * with owner-only permissions when {@code --project-cache} is not configured.
    *
    * @param commonCliOptions cli options for user configured cache directories
    * @param contextRoot the context root, use the parent directory of single files, this context
    *     root must exist
    * @return an instance of CacheDirectories with cli specific cache locations
+   * @throws IOException if creating the default project cache directory fails
    */
-  public static CacheDirectories from(CommonCliOptions commonCliOptions, Path contextRoot) {
+  public static CacheDirectories from(CommonCliOptions commonCliOptions, Path contextRoot)
+      throws IOException {
+    return from(commonCliOptions, contextRoot, Containerizer.DEFAULT_BASE_CACHE_DIRECTORY);
+  }
+
+  @VisibleForTesting
+  static CacheDirectories from(
+      CommonCliOptions commonCliOptions, Path contextRoot, Path defaultCacheHome)
+      throws IOException {
     Preconditions.checkArgument(
         Files.isDirectory(contextRoot),
         "contextRoot must be a directory, but " + contextRoot.toString() + " is not.");
-    return new CacheDirectories(
-        commonCliOptions.getBaseImageCache().orElse(null),
-        commonCliOptions
-            .getProjectCache()
-            .orElse(
-                Paths.get(System.getProperty("java.io.tmpdir"))
-                    .resolve("jib-cli-cache")
-                    .resolve("projects")
-                    .resolve(getProjectCacheDirectoryFromProject(contextRoot))));
+    Path projectCache;
+    Optional<Path> configuredProjectCache = commonCliOptions.getProjectCache();
+    if (configuredProjectCache.isPresent()) {
+      projectCache = configuredProjectCache.get();
+    } else {
+      try {
+        // Ensure each directory level is a real, owner-only directory so a permissive or symlinked
+        // ancestor does not expose the project cache.
+        Path cliCacheRoot =
+            FileOperations.createOwnerOnlyDirectories(defaultCacheHome.resolve("jib-cli-cache"));
+        Path projectsDir =
+            FileOperations.createOwnerOnlyDirectories(cliCacheRoot.resolve("projects"));
+        projectCache =
+            FileOperations.createOwnerOnlyDirectories(
+                projectsDir.resolve(getProjectCacheDirectoryFromProject(contextRoot)));
+      } catch (IOException ex) {
+        throw new IOException(
+            "Unable to create default project cache directory under "
+                + defaultCacheHome
+                + " ("
+                + ex
+                + ") - you can try to configure --project-cache manually",
+            ex);
+      }
+    }
+    return new CacheDirectories(commonCliOptions.getBaseImageCache().orElse(null), projectCache);
   }
 
   @VisibleForTesting

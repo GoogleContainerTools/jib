@@ -19,11 +19,16 @@ package com.google.cloud.tools.jib.cli;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth8.assertThat;
 
+import com.google.cloud.tools.jib.api.Containerizer;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.attribute.PosixFilePermissions;
+import javax.annotation.Nullable;
+import org.junit.After;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -32,6 +37,14 @@ import picocli.CommandLine;
 public class CacheDirectoriesTest {
 
   @Rule public TemporaryFolder temporaryFolder = new TemporaryFolder();
+  @Nullable private Path createdDefaultProjectCache;
+
+  @After
+  public void tearDown() throws IOException {
+    if (createdDefaultProjectCache != null) {
+      Files.deleteIfExists(createdDefaultProjectCache);
+    }
+  }
 
   @Test
   public void testCacheDirectories_defaults() throws IOException {
@@ -39,9 +52,10 @@ public class CacheDirectoriesTest {
         CommandLine.populateCommand(new CommonCliOptions(), "-t", "ignored");
     Path buildContext = temporaryFolder.newFolder("some-context").toPath();
     CacheDirectories cacheDirectories = CacheDirectories.from(commonCliOptions, buildContext);
+    createdDefaultProjectCache = cacheDirectories.getProjectCache();
 
     Path expectedProjectCache =
-        Paths.get(System.getProperty("java.io.tmpdir"))
+        Containerizer.DEFAULT_BASE_CACHE_DIRECTORY
             .resolve("jib-cli-cache")
             .resolve("projects")
             .resolve(CacheDirectories.getProjectCacheDirectoryFromProject(buildContext));
@@ -51,6 +65,99 @@ public class CacheDirectoriesTest {
         .isEqualTo(expectedProjectCache.resolve("application-layers"));
     assertThat(cacheDirectories.getExplodedArtifactDirectory())
         .isEqualTo(expectedProjectCache.resolve("exploded-artifact"));
+  }
+
+  @Test
+  public void testCacheDirectories_defaultsCreateOwnerOnlyDirectories() throws IOException {
+    CommonCliOptions commonCliOptions =
+        CommandLine.populateCommand(new CommonCliOptions(), "-t", "ignored");
+    Path buildContext = temporaryFolder.newFolder("some-context").toPath();
+    Path cacheHome = temporaryFolder.newFolder("cache-home").toPath();
+    Assume.assumeTrue(cacheHome.getFileSystem().supportedFileAttributeViews().contains("posix"));
+
+    CacheDirectories cacheDirectories =
+        CacheDirectories.from(commonCliOptions, buildContext, cacheHome);
+
+    Path projectCache = cacheDirectories.getProjectCache();
+    Path cliCacheRoot = cacheHome.resolve("jib-cli-cache");
+    Path projectsDir = cliCacheRoot.resolve("projects");
+    assertThat(projectCache)
+        .isEqualTo(
+            projectsDir.resolve(
+                CacheDirectories.getProjectCacheDirectoryFromProject(buildContext)));
+    assertThat(Files.getPosixFilePermissions(cliCacheRoot))
+        .isEqualTo(PosixFilePermissions.fromString("rwx------"));
+    assertThat(Files.getPosixFilePermissions(projectsDir))
+        .isEqualTo(PosixFilePermissions.fromString("rwx------"));
+    assertThat(Files.getPosixFilePermissions(projectCache))
+        .isEqualTo(PosixFilePermissions.fromString("rwx------"));
+  }
+
+  @Test
+  public void testCacheDirectories_defaultsTightenExistingPermissiveDirectories()
+      throws IOException {
+    CommonCliOptions commonCliOptions =
+        CommandLine.populateCommand(new CommonCliOptions(), "-t", "ignored");
+    Path buildContext = temporaryFolder.newFolder("some-context").toPath();
+    Path cacheHome = temporaryFolder.newFolder("cache-home").toPath();
+    Assume.assumeTrue(cacheHome.getFileSystem().supportedFileAttributeViews().contains("posix"));
+    Path cliCacheRoot = cacheHome.resolve("jib-cli-cache");
+    Path projectsDir = cliCacheRoot.resolve("projects");
+    Path existingProjectCache =
+        projectsDir.resolve(CacheDirectories.getProjectCacheDirectoryFromProject(buildContext));
+    Files.createDirectories(existingProjectCache);
+    Files.setPosixFilePermissions(cliCacheRoot, PosixFilePermissions.fromString("rwxrwxrwx"));
+    Files.setPosixFilePermissions(projectsDir, PosixFilePermissions.fromString("rwxrwxrwx"));
+    Files.setPosixFilePermissions(
+        existingProjectCache, PosixFilePermissions.fromString("rwxrwxrwx"));
+
+    CacheDirectories cacheDirectories =
+        CacheDirectories.from(commonCliOptions, buildContext, cacheHome);
+
+    assertThat(cacheDirectories.getProjectCache()).isEqualTo(existingProjectCache);
+    assertThat(Files.getPosixFilePermissions(cliCacheRoot))
+        .isEqualTo(PosixFilePermissions.fromString("rwx------"));
+    assertThat(Files.getPosixFilePermissions(projectsDir))
+        .isEqualTo(PosixFilePermissions.fromString("rwx------"));
+    assertThat(Files.getPosixFilePermissions(existingProjectCache))
+        .isEqualTo(PosixFilePermissions.fromString("rwx------"));
+  }
+
+  @Test
+  public void testCacheDirectories_defaultsRejectSymlinkedCliCacheRoot() throws IOException {
+    CommonCliOptions commonCliOptions =
+        CommandLine.populateCommand(new CommonCliOptions(), "-t", "ignored");
+    Path buildContext = temporaryFolder.newFolder("some-context").toPath();
+    Path cacheHome = temporaryFolder.newFolder("cache-home").toPath();
+    // Gate on POSIX because unprivileged symlink creation is not guaranteed on Windows.
+    Assume.assumeTrue(cacheHome.getFileSystem().supportedFileAttributeViews().contains("posix"));
+    Path elsewhere = temporaryFolder.newFolder("elsewhere").toPath();
+    Files.createSymbolicLink(cacheHome.resolve("jib-cli-cache"), elsewhere);
+
+    IOException exception =
+        Assert.assertThrows(
+            IOException.class,
+            () -> CacheDirectories.from(commonCliOptions, buildContext, cacheHome));
+
+    assertThat(exception).hasMessageThat().contains("--project-cache");
+    assertThat(exception).hasCauseThat().hasMessageThat().contains("symbolic link");
+    assertThat(elsewhere.toFile().list()).isEmpty();
+  }
+
+  @Test
+  public void testCacheDirectories_configuredProjectCacheDoesNotCreateDefaultDirectory()
+      throws IOException {
+    CommonCliOptions commonCliOptions =
+        CommandLine.populateCommand(
+            new CommonCliOptions(), "-t=ignored", "--project-cache=test-project-cache");
+    Path buildContext = temporaryFolder.newFolder("some-context").toPath();
+    Path cacheHome = temporaryFolder.newFolder("cache-home").toPath();
+
+    CacheDirectories cacheDirectories =
+        CacheDirectories.from(commonCliOptions, buildContext, cacheHome);
+
+    assertThat(cacheDirectories.getProjectCache()).isEqualTo(Paths.get("test-project-cache"));
+    assertThat(Files.exists(cacheHome.resolve("jib-cli-cache"))).isFalse();
   }
 
   @Test
