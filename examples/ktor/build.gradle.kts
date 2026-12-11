@@ -1,7 +1,7 @@
 plugins {
     application
     kotlin("jvm") version "1.3.10"
-    id("com.google.cloud.tools.jib") version "3.5.5"
+    id("com.google.cloud.tools.jib") version "3.5.6"
 }
 
 group = "example"

@@ -6,9 +6,13 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 ### Changed
-- Changed the default application layers cache directory from `java.io.tmpdir` to a user-private subdirectory under `DEFAULT_BASE_CACHE_DIRECTORY` with owner-only permissions on POSIX filesystems. (#4556)
 
 ### Fixed
+
+## 0.28.4
+
+### Changed
+- Changed the default application layers cache directory from `java.io.tmpdir` to a user-private subdirectory under `DEFAULT_BASE_CACHE_DIRECTORY` with owner-only permissions on POSIX filesystems. (#4556)
 
 ## 0.28.3
 

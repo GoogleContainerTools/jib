@@ -9,6 +9,11 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+## 3.5.6
+
+### Changed
+- Updated bundled jib-core to 0.28.4 (#4556; plugin default cache configuration is unchanged).
+
 ## 3.5.5
 
 ### Fixed
