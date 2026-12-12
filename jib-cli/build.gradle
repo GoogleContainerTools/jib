@@ -42,6 +42,7 @@ dependencies {
   implementation dependencyStrings.PICOCLI
   implementation dependencyStrings.GOOGLE_HTTP_CLIENT
   implementation dependencyStrings.GOOGLE_HTTP_CLIENT_APACHE_V2
+  implementation dependencyStrings.ZSTD_JNI
 
   testImplementation dependencyStrings.JUNIT
   testImplementation dependencyStrings.JUNIT_PARAMS

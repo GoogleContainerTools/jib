@@ -87,6 +87,7 @@ public class BuildFiles {
 
     buildFile.getCreationTime().ifPresent(containerBuilder::setCreationTime);
     buildFile.getFormat().ifPresent(containerBuilder::setFormat);
+    buildFile.getLayerCompression().ifPresent(containerBuilder::setLayerCompression);
     containerBuilder.setEnvironment(buildFile.getEnvironment());
     containerBuilder.setLabels(buildFile.getLabels());
     containerBuilder.setVolumes(buildFile.getVolumes());

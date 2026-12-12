@@ -16,6 +16,7 @@
 
 package com.google.cloud.tools.jib.maven;
 
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.event.EventHandlers;
 import com.google.cloud.tools.jib.maven.JibPluginConfiguration.FromAuthConfiguration;
 import com.google.cloud.tools.jib.plugins.common.AuthProperty;
@@ -94,6 +95,7 @@ public class MavenRawConfigurationTest {
     Mockito.when(jibPluginConfiguration.getTargetImageAdditionalTags())
         .thenReturn(new HashSet<>(Arrays.asList("additional", "tags")));
     Mockito.when(jibPluginConfiguration.getUser()).thenReturn("admin:wheel");
+    Mockito.when(jibPluginConfiguration.getLayerCompression()).thenReturn("ZSTD");
     Mockito.when(jibPluginConfiguration.getFilesModificationTime())
         .thenReturn("2011-12-03T22:42:05Z");
     Mockito.when(jibPluginConfiguration.getDockerClientExecutable()).thenReturn(Paths.get("test"));
@@ -119,6 +121,7 @@ public class MavenRawConfigurationTest {
     Assert.assertEquals(
         new HashMap<>(ImmutableMap.of("currency", "dollar")), rawConfiguration.getEnvironment());
     Assert.assertEquals("/app/root", rawConfiguration.getAppRoot());
+    Assert.assertEquals(LayerCompression.ZSTD, rawConfiguration.getLayerCompression());
     Assert.assertEquals("gcr", rawConfiguration.getFromCredHelper().getHelperName().get());
     Assert.assertEquals(
         Collections.singletonMap("ENV_VARIABLE", "Value1"),

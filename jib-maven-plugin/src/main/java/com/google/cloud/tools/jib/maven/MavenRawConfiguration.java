@@ -16,6 +16,7 @@
 
 package com.google.cloud.tools.jib.maven;
 
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.api.buildplan.FilePermissions;
 import com.google.cloud.tools.jib.api.buildplan.ImageFormat;
 import com.google.cloud.tools.jib.plugins.common.AuthProperty;
@@ -148,6 +149,11 @@ public class MavenRawConfiguration implements RawConfiguration {
   @Override
   public ImageFormat getImageFormat() {
     return ImageFormat.valueOf(jibPluginConfiguration.getFormat());
+  }
+
+  @Override
+  public LayerCompression getLayerCompression() {
+    return LayerCompression.of(jibPluginConfiguration.getLayerCompression());
   }
 
   @Override

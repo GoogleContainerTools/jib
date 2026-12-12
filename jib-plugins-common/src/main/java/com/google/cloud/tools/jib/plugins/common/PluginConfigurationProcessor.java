@@ -432,6 +432,7 @@ public class PluginConfigurationProcessor {
             getContainerizingModeChecked(rawConfiguration, projectProperties));
     jibContainerBuilder
         .setFormat(rawConfiguration.getImageFormat())
+        .setLayerCompression(rawConfiguration.getLayerCompression())
         .setPlatforms(getPlatformsSet(rawConfiguration))
         .setEntrypoint(computeEntrypoint(rawConfiguration, projectProperties, jibContainerBuilder))
         .setProgramArguments(rawConfiguration.getProgramArguments().orElse(null))

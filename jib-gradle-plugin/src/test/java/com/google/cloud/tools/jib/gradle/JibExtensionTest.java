@@ -182,6 +182,7 @@ public class JibExtensionTest {
     assertThat(testJibExtension.getContainer().getMainClass()).isNull();
     assertThat(testJibExtension.getContainer().getArgs()).isNull();
     assertThat(testJibExtension.getContainer().getFormat()).isSameInstanceAs(ImageFormat.Docker);
+    assertThat(testJibExtension.getContainer().getLayerCompression()).isEqualTo("gzip");
     assertThat(testJibExtension.getContainer().getPorts()).isEmpty();
     assertThat(testJibExtension.getContainer().getLabels().get()).isEmpty();
     assertThat(testJibExtension.getContainer().getAppRoot()).isEmpty();
@@ -237,6 +238,16 @@ public class JibExtensionTest {
         });
     ContainerParameters container = testJibExtension.getContainer();
     assertThat(container.getFormat()).isSameInstanceAs(ImageFormat.OCI);
+  }
+
+  @Test
+  public void testSetLayerCompression() {
+    testJibExtension.container(
+        container -> {
+          container.setLayerCompression("zstd");
+        });
+    ContainerParameters container = testJibExtension.getContainer();
+    assertThat(container.getLayerCompression()).isEqualTo("zstd");
   }
 
   @Test
@@ -476,6 +487,8 @@ public class JibExtensionTest {
     assertTrue(testJibExtension.getContainer().getExpandClasspathDependencies());
     System.setProperty("jib.container.format", "OCI");
     assertThat(testJibExtension.getContainer().getFormat()).isSameInstanceAs(ImageFormat.OCI);
+    System.setProperty("jib.container.layerCompression", "none");
+    assertThat(testJibExtension.getContainer().getLayerCompression()).isEqualTo("none");
     System.setProperty("jib.container.jvmFlags", "flag1,flag2,flag3");
     assertThat(testJibExtension.getContainer().getJvmFlags())
         .containsExactly("flag1", "flag2", "flag3")

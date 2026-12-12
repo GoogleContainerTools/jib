@@ -40,6 +40,7 @@ public class PropertyNames {
   public static final String CONTAINER_FORMAT = "jib.container.format";
   public static final String CONTAINER_JVM_FLAGS = "jib.container.jvmFlags";
   public static final String CONTAINER_LABELS = "jib.container.labels";
+  public static final String CONTAINER_LAYER_COMPRESSION = "jib.container.layerCompression";
   public static final String CONTAINER_MAIN_CLASS = "jib.container.mainClass";
   public static final String CONTAINER_USER = "jib.container.user";
   public static final String CONTAINER_WORKING_DIRECTORY = "jib.container.workingDirectory";

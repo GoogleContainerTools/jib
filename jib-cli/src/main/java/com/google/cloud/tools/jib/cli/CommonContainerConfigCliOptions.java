@@ -18,6 +18,7 @@ package com.google.cloud.tools.jib.cli;
 
 import com.google.cloud.tools.jib.api.ImageReference;
 import com.google.cloud.tools.jib.api.InvalidImageReferenceException;
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.api.Ports;
 import com.google.cloud.tools.jib.api.buildplan.AbsoluteUnixPath;
 import com.google.cloud.tools.jib.api.buildplan.ImageFormat;
@@ -90,6 +91,15 @@ public class CommonContainerConfigCliOptions {
   private ImageFormat format;
 
   @CommandLine.Option(
+      names = "--layer-compression",
+      defaultValue = "gzip",
+      paramLabel = "<layer-compression>",
+      description =
+          "Compression of the layers Jib builds: gzip, zstd or none, default: ${DEFAULT-VALUE}.")
+  @SuppressWarnings("NullAway.Init") // initialized by picocli
+  private String layerCompression;
+
+  @CommandLine.Option(
       names = "--program-args",
       paramLabel = "<program-argument>",
       split = ",",
@@ -157,6 +167,16 @@ public class CommonContainerConfigCliOptions {
 
   public Optional<ImageFormat> getFormat() {
     return Optional.ofNullable(format);
+  }
+
+  /**
+   * Returns the compression of the layers Jib builds.
+   *
+   * @return an optional layer compression
+   * @throws IllegalArgumentException if the value is empty
+   */
+  public Optional<LayerCompression> getLayerCompression() {
+    return Optional.ofNullable(layerCompression).map(LayerCompression::of);
   }
 
   public List<String> getProgramArguments() {

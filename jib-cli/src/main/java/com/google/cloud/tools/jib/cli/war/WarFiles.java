@@ -67,6 +67,9 @@ public class WarFiles {
         .setLabels(commonContainerConfigCliOptions.getLabels());
     commonContainerConfigCliOptions.getUser().ifPresent(containerBuilder::setUser);
     commonContainerConfigCliOptions.getFormat().ifPresent(containerBuilder::setFormat);
+    commonContainerConfigCliOptions
+        .getLayerCompression()
+        .ifPresent(containerBuilder::setLayerCompression);
     commonContainerConfigCliOptions.getCreationTime().ifPresent(containerBuilder::setCreationTime);
 
     return containerBuilder;

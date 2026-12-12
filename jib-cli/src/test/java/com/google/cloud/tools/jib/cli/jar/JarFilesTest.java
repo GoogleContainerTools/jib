@@ -20,8 +20,13 @@ import static com.google.common.truth.Truth.assertThat;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.when;
 
+import com.google.cloud.tools.jib.api.CacheDirectoryCreationException;
+import com.google.cloud.tools.jib.api.Containerizer;
 import com.google.cloud.tools.jib.api.InvalidImageReferenceException;
 import com.google.cloud.tools.jib.api.JibContainerBuilder;
+import com.google.cloud.tools.jib.api.JibContainerBuilderTestHelper;
+import com.google.cloud.tools.jib.api.LayerCompression;
+import com.google.cloud.tools.jib.api.RegistryImage;
 import com.google.cloud.tools.jib.api.buildplan.AbsoluteUnixPath;
 import com.google.cloud.tools.jib.api.buildplan.ContainerBuildPlan;
 import com.google.cloud.tools.jib.api.buildplan.FileEntriesLayer;
@@ -44,6 +49,7 @@ import junitparams.JUnitParamsRunner;
 import junitparams.Parameters;
 import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
@@ -54,6 +60,7 @@ import org.mockito.junit.MockitoRule;
 public class JarFilesTest {
 
   @Rule public final MockitoRule mockitoRule = MockitoJUnit.rule().silent();
+  @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
 
   @Mock private StandardExplodedProcessor mockStandardExplodedProcessor;
   @Mock private StandardPackagedProcessor mockStandardPackagedProcessor;
@@ -333,5 +340,29 @@ public class JarFilesTest {
     assertThat(buildPlan.getCmd()).isEqualTo(ImmutableList.of("arg1"));
     assertThat(buildPlan.getEntrypoint()).isEqualTo(ImmutableList.of("custom", "entrypoint"));
     assertThat(buildPlan.getCreationTime()).isEqualTo(Instant.ofEpochSecond(5));
+  }
+
+  @Test
+  public void testToJibContainerBuilder_layerCompression()
+      throws IOException, InvalidImageReferenceException, CacheDirectoryCreationException {
+    when(mockCommonContainerConfigCliOptions.getLayerCompression())
+        .thenReturn(Optional.of(LayerCompression.ZSTD));
+
+    JibContainerBuilder containerBuilder =
+        JarFiles.toJibContainerBuilder(
+            mockStandardExplodedProcessor,
+            mockJarCommand,
+            mockCommonCliOptions,
+            mockCommonContainerConfigCliOptions,
+            mockLogger);
+    Containerizer containerizer =
+        Containerizer.to(RegistryImage.named("test-image-ref"))
+            .setBaseImageLayersCache(temporaryFolder.newFolder().toPath())
+            .setApplicationLayersCache(temporaryFolder.newFolder().toPath());
+
+    assertThat(
+            JibContainerBuilderTestHelper.toBuildContext(containerBuilder, containerizer)
+                .getLayerCompression())
+        .isEqualTo(LayerCompression.ZSTD);
   }
 }

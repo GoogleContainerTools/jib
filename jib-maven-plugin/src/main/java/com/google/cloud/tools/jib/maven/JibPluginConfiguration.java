@@ -242,6 +242,7 @@ public abstract class JibPluginConfiguration extends AbstractMojo {
     @Nullable @Parameter private String mainClass;
     @Nullable @Parameter private List<String> args;
     @Parameter private String format = "Docker";
+    @Parameter private String layerCompression = "gzip";
     @Parameter private List<String> ports = Collections.emptyList();
     @Parameter private List<String> volumes = Collections.emptyList();
     @Parameter private Map<String, String> labels = Collections.emptyMap();
@@ -683,6 +684,19 @@ public abstract class JibPluginConfiguration extends AbstractMojo {
       return property;
     }
     return container.format;
+  }
+
+  /**
+   * Gets the configured compression of the layers Jib builds.
+   *
+   * @return the configured layer compression
+   */
+  String getLayerCompression() {
+    String property = getProperty(PropertyNames.CONTAINER_LAYER_COMPRESSION);
+    if (property != null) {
+      return property;
+    }
+    return container.layerCompression;
   }
 
   /**

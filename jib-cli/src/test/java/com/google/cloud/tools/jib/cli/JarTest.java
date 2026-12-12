@@ -22,6 +22,7 @@ import static org.junit.Assert.assertThrows;
 
 import com.google.cloud.tools.jib.api.Credential;
 import com.google.cloud.tools.jib.api.InvalidImageReferenceException;
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.api.Ports;
 import com.google.cloud.tools.jib.api.buildplan.AbsoluteUnixPath;
 import com.google.cloud.tools.jib.api.buildplan.ImageFormat;
@@ -96,6 +97,8 @@ public class JarTest {
     assertThat(commonContainerConfigCliOptions.getLabels()).isEmpty();
     assertThat(commonContainerConfigCliOptions.getUser()).isEmpty();
     assertThat(commonContainerConfigCliOptions.getFormat()).hasValue(ImageFormat.Docker);
+    assertThat(commonContainerConfigCliOptions.getLayerCompression())
+        .hasValue(LayerCompression.GZIP);
     assertThat(commonContainerConfigCliOptions.getProgramArguments()).isEmpty();
     assertThat(commonContainerConfigCliOptions.getEntrypoint()).isEmpty();
     assertThat(commonContainerConfigCliOptions.getCreationTime()).isEmpty();
@@ -510,6 +513,15 @@ public class JarTest {
         CommandLine.populateCommand(
             new Jar(), "--target=test-image-ref", "--image-format=OCI", "my-app.jar");
     assertThat(jarCommand.commonContainerConfigCliOptions.getFormat()).hasValue(ImageFormat.OCI);
+  }
+
+  @Test
+  public void testParse_layerCompression() {
+    Jar jarCommand =
+        CommandLine.populateCommand(
+            new Jar(), "--target=test-image-ref", "--layer-compression=ZSTD", "my-app.jar");
+    assertThat(jarCommand.commonContainerConfigCliOptions.getLayerCompression())
+        .hasValue(LayerCompression.ZSTD);
   }
 
   @Test

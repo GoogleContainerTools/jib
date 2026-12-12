@@ -23,6 +23,7 @@ import static org.junit.Assert.assertThrows;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.api.Ports;
 import com.google.cloud.tools.jib.api.buildplan.AbsoluteUnixPath;
 import com.google.cloud.tools.jib.api.buildplan.ImageFormat;
@@ -49,6 +50,7 @@ public class BuildFileSpecTest {
             + "  image: gcr.io/example/jib\n"
             + "creationTime: 1\n"
             + "format: OCI\n"
+            + "layerCompression: zstd\n"
             + "environment:\n"
             + "  env_key: env_value\n"
             + "labels:\n"
@@ -75,6 +77,7 @@ public class BuildFileSpecTest {
     assertThat(parsed.getFrom().get().getImage()).isEqualTo("gcr.io/example/jib");
     assertThat(parsed.getCreationTime().get()).isEqualTo(Instant.ofEpochMilli(1));
     assertThat(parsed.getFormat().get()).isEqualTo(ImageFormat.OCI);
+    assertThat(parsed.getLayerCompression()).hasValue(LayerCompression.ZSTD);
     assertThat(parsed.getEnvironment()).containsExactly("env_key", "env_value");
     assertThat(parsed.getLabels()).containsExactly("label_key", "label_value");
     assertThat(parsed.getVolumes()).containsExactly(AbsoluteUnixPath.get("/my/volume"));
@@ -87,6 +90,14 @@ public class BuildFileSpecTest {
         .isEqualTo("some layer");
     assertThat(((ArchiveLayerSpec) parsed.getLayers().get().getEntries().get(0)).getArchive())
         .isEqualTo(Paths.get("/something.tgz"));
+  }
+
+  @Test
+  public void testBuildFileSpec_layerCompressionAbsent() throws JsonProcessingException {
+    String data = "apiVersion: v1alpha1\n" + "kind: BuildFile\n";
+
+    BuildFileSpec parsed = mapper.readValue(data, BuildFileSpec.class);
+    assertThat(parsed.getLayerCompression()).isEmpty();
   }
 
   @Test
@@ -212,6 +223,7 @@ public class BuildFileSpecTest {
         "cmd",
         "creationTime",
         "format",
+        "layerCompression",
         "user",
         "workingDirectory",
         "environment",
@@ -224,7 +236,7 @@ public class BuildFileSpecTest {
   }
 
   @Test
-  @Parameters(value = {"creationTime", "format", "user", "workingDirectory"})
+  @Parameters(value = {"creationTime", "format", "layerCompression", "user", "workingDirectory"})
   public void testBuildFileSpec_noEmptyValues(String fieldName) {
     String data = "apiVersion: v1alpha1\n" + "kind: BuildFile\n" + fieldName + ": ' '";
     Exception exception =

@@ -16,6 +16,7 @@
 
 package com.google.cloud.tools.jib.gradle;
 
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.api.buildplan.FilePermissions;
 import com.google.cloud.tools.jib.api.buildplan.ImageFormat;
 import com.google.cloud.tools.jib.plugins.common.AuthProperty;
@@ -144,6 +145,11 @@ public class GradleRawConfiguration implements RawConfiguration {
   @Override
   public ImageFormat getImageFormat() {
     return jibExtension.getContainer().getFormat();
+  }
+
+  @Override
+  public LayerCompression getLayerCompression() {
+    return LayerCompression.of(jibExtension.getContainer().getLayerCompression());
   }
 
   @Override
