@@ -82,6 +82,42 @@ public class ImageReferenceTest {
   }
 
   @Test
+  public void testParse_dockerHub_explicitRegistry() throws InvalidImageReferenceException {
+    ImageReference busybox = ImageReference.parse("docker.io/busybox");
+    Assert.assertEquals("registry-1.docker.io", busybox.getRegistry());
+    Assert.assertEquals("library/busybox", busybox.getRepository());
+    Assert.assertEquals("latest", busybox.getTag().orElse(null));
+
+    ImageReference ubuntu = ImageReference.parse("docker.io/ubuntu");
+    Assert.assertEquals("registry-1.docker.io", ubuntu.getRegistry());
+    Assert.assertEquals("library/ubuntu", ubuntu.getRepository());
+    Assert.assertEquals("latest", ubuntu.getTag().orElse(null));
+
+    ImageReference explicitLibrary = ImageReference.parse("docker.io/library/busybox");
+    Assert.assertEquals("registry-1.docker.io", explicitLibrary.getRegistry());
+    Assert.assertEquals("library/busybox", explicitLibrary.getRepository());
+    Assert.assertEquals("latest", explicitLibrary.getTag().orElse(null));
+
+    ImageReference userRepo = ImageReference.parse("docker.io/someuser/someimage");
+    Assert.assertEquals("registry-1.docker.io", userRepo.getRegistry());
+    Assert.assertEquals("someuser/someimage", userRepo.getRepository());
+    Assert.assertEquals("latest", userRepo.getTag().orElse(null));
+  }
+
+  @Test
+  public void testParse_nonDockerHub_singleComponent() throws InvalidImageReferenceException {
+    ImageReference gcr = ImageReference.parse("gcr.io/busybox");
+    Assert.assertEquals("gcr.io", gcr.getRegistry());
+    Assert.assertEquals("busybox", gcr.getRepository());
+    Assert.assertEquals("latest", gcr.getTag().orElse(null));
+
+    ImageReference local = ImageReference.parse("localhost:5000/busybox");
+    Assert.assertEquals("localhost:5000", local.getRegistry());
+    Assert.assertEquals("busybox", local.getRepository());
+    Assert.assertEquals("latest", local.getTag().orElse(null));
+  }
+
+  @Test
   public void testParse_invalid() {
     for (String badImageReference : badImageReferences) {
       try {
