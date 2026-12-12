@@ -426,11 +426,11 @@ class CacheStorageWriter {
       // Writes the layer with GZIP compression. The original bytes are captured as the layer's
       // diff ID and the bytes outputted from the GZIP compression are captured as the layer's
       // content descriptor.
-      GZIPOutputStream compressorStream = new GZIPOutputStream(compressedDigestOutputStream);
-      DescriptorDigest layerDiffId = uncompressedLayerBlob.writeTo(compressorStream).getDigest();
+      DescriptorDigest layerDiffId;
+      try (GZIPOutputStream compressorStream = new GZIPOutputStream(compressedDigestOutputStream)) {
+        layerDiffId = uncompressedLayerBlob.writeTo(compressorStream).getDigest();
+      }
 
-      // The GZIPOutputStream must be closed in order to write out the remaining compressed data.
-      compressorStream.close();
       BlobDescriptor blobDescriptor = compressedDigestOutputStream.computeDigest();
       DescriptorDigest layerDigest = blobDescriptor.getDigest();
       long layerSize = blobDescriptor.getSize();

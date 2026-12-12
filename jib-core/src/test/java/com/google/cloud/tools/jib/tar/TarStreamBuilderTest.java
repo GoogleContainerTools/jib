@@ -17,7 +17,9 @@
 package com.google.cloud.tools.jib.tar;
 
 import static com.google.common.truth.Truth.assertThat;
+import static org.junit.Assert.assertThrows;
 
+import com.google.cloud.tools.jib.blob.Blob;
 import com.google.cloud.tools.jib.blob.Blobs;
 import com.google.common.io.ByteStreams;
 import com.google.common.io.Resources;
@@ -39,6 +41,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 /** Tests for {@link TarStreamBuilder}. */
 public class TarStreamBuilderTest {
@@ -98,6 +101,30 @@ public class TarStreamBuilderTest {
   }
 
   @Test
+  public void testWriteAsTarArchiveTo_leavesStreamOpen() throws IOException {
+    setUpWithStrings();
+    OutputStream out = Mockito.mock(OutputStream.class);
+
+    testTarStreamBuilder.writeAsTarArchiveTo(out);
+
+    Mockito.verify(out, Mockito.never()).close();
+  }
+
+  @Test
+  public void testWriteAsTarArchiveTo_leavesStreamOpenOnFailure() throws IOException {
+    OutputStream out = Mockito.mock(OutputStream.class);
+    Blob entry = Mockito.mock(Blob.class);
+    IOException failure = new IOException("entry write failed");
+    Mockito.when(entry.writeTo(Mockito.any())).thenThrow(failure);
+    testTarStreamBuilder.addBlobEntry(entry, 1, "file", Instant.EPOCH);
+
+    IOException thrown =
+        assertThrows(IOException.class, () -> testTarStreamBuilder.writeAsTarArchiveTo(out));
+    assertThat(thrown).isSameInstanceAs(failure);
+    Mockito.verify(out, Mockito.never()).close();
+  }
+
+  @Test
   public void testToBlob_multiByte() throws IOException {
     testTarStreamBuilder.addByteEntry(
         "日本語".getBytes(StandardCharsets.UTF_8), "test", Instant.EPOCH);
@@ -108,10 +135,9 @@ public class TarStreamBuilderTest {
 
     // Writes the BLOB and captures the output.
     ByteArrayOutputStream tarByteOutputStream = new ByteArrayOutputStream();
-    OutputStream compressorStream = new GZIPOutputStream(tarByteOutputStream);
-    testTarStreamBuilder.writeAsTarArchiveTo(compressorStream);
-    // writeAsTarArchiveTo no longer closes the stream (#4505); the test owns it and finalizes it.
-    compressorStream.close();
+    try (GZIPOutputStream compressorStream = new GZIPOutputStream(tarByteOutputStream)) {
+      testTarStreamBuilder.writeAsTarArchiveTo(compressorStream);
+    }
 
     // Rearrange the output into input for verification.
     ByteArrayInputStream byteArrayInputStream =
@@ -203,10 +229,9 @@ public class TarStreamBuilderTest {
   private void verifyBlobWithCompression() throws IOException {
     // Writes the BLOB and captures the output.
     ByteArrayOutputStream tarByteOutputStream = new ByteArrayOutputStream();
-    OutputStream compressorStream = new GZIPOutputStream(tarByteOutputStream);
-    testTarStreamBuilder.writeAsTarArchiveTo(compressorStream);
-    // writeAsTarArchiveTo no longer closes the stream (#4505); the test owns it and finalizes it.
-    compressorStream.close();
+    try (GZIPOutputStream compressorStream = new GZIPOutputStream(tarByteOutputStream)) {
+      testTarStreamBuilder.writeAsTarArchiveTo(compressorStream);
+    }
 
     // Rearrange the output into input for verification.
     ByteArrayInputStream byteArrayInputStream =
@@ -259,26 +284,5 @@ public class TarStreamBuilderTest {
     Assert.assertArrayEquals(fileAContents, fileALongString);
 
     Assert.assertNull(tarArchiveInputStream.getNextEntry());
-  }
-
-  @Test
-  public void testToBlob_doesNotCloseProvidedOutputStream() throws IOException {
-    // Regression for #4505: writeAsTarArchiveTo must not close the OutputStream it is
-    // given (it does not own it); closing it caused flush-after-close errors downstream.
-    testTarStreamBuilder.addByteEntry(
-        "foo".getBytes(StandardCharsets.UTF_8), "foo", Instant.ofEpochSecond(0));
-    boolean[] closed = {false};
-    OutputStream outStream =
-        new OutputStream() {
-          @Override
-          public void write(int b) {}
-
-          @Override
-          public void close() {
-            closed[0] = true;
-          }
-        };
-    testTarStreamBuilder.writeAsTarArchiveTo(outStream);
-    assertThat(closed[0]).isFalse();
   }
 }
