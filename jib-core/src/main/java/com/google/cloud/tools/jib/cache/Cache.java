@@ -19,6 +19,7 @@ package com.google.cloud.tools.jib.cache;
 import com.google.cloud.tools.jib.api.CacheDirectoryCreationException;
 import com.google.cloud.tools.jib.api.DescriptorDigest;
 import com.google.cloud.tools.jib.api.ImageReference;
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.api.buildplan.FileEntry;
 import com.google.cloud.tools.jib.blob.Blob;
 import com.google.cloud.tools.jib.image.json.BuildableManifestTemplate;
@@ -34,6 +35,7 @@ import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import javax.annotation.Nullable;
 import javax.annotation.concurrent.Immutable;
 
 /**
@@ -120,44 +122,57 @@ public class Cache {
 
   /**
    * Saves a cache entry with a compressed layer {@link Blob}. Use {@link
-   * #writeUncompressedLayer(Blob, ImmutableList)} to save a cache entry with an uncompressed layer
-   * {@link Blob} and include a selector.
+   * #writeUncompressedLayer(Blob, ImmutableList, LayerCompression)} to save a cache entry with an
+   * uncompressed layer {@link Blob} and include a selector.
    *
    * @param compressedLayerBlob the compressed layer {@link Blob}
+   * @param mediaType the media type of the layer in the image manifest
+   * @param configDiffId the diff ID of the layer in the image configuration, used when the layer
+   *     cannot be decompressed; {@code null} if unknown
    * @return the {@link CachedLayer} for the written layer
    * @throws IOException if an I/O exception occurs
    */
-  public CachedLayer writeCompressedLayer(Blob compressedLayerBlob) throws IOException {
-    return cacheStorageWriter.writeCompressed(compressedLayerBlob);
+  public CachedLayer writeCompressedLayer(
+      Blob compressedLayerBlob, String mediaType, @Nullable DescriptorDigest configDiffId)
+      throws IOException {
+    return cacheStorageWriter.writeCompressed(compressedLayerBlob, mediaType, configDiffId);
   }
 
   /**
    * Saves a cache entry with an uncompressed layer {@link Blob} and an additional selector digest.
-   * Use {@link #writeCompressedLayer(Blob)} to save a compressed layer {@link Blob}.
+   * Use {@link #writeCompressedLayer(Blob, String, DescriptorDigest)} to save a compressed layer
+   * {@link Blob}.
    *
    * @param uncompressedLayerBlob the layer {@link Blob}
    * @param layerEntries the layer entries that make up the layer
+   * @param compression the compression to write the layer with
    * @return the {@link CachedLayer} for the written layer
    * @throws IOException if an I/O exception occurs
    */
   public CachedLayer writeUncompressedLayer(
-      Blob uncompressedLayerBlob, ImmutableList<FileEntry> layerEntries) throws IOException {
+      Blob uncompressedLayerBlob,
+      ImmutableList<FileEntry> layerEntries,
+      LayerCompression compression)
+      throws IOException {
     return cacheStorageWriter.writeUncompressed(
-        uncompressedLayerBlob, LayerEntriesSelector.generateSelector(layerEntries));
+        uncompressedLayerBlob, compression, LayerEntriesSelector.generateSelector(layerEntries));
   }
 
   /**
    * Caches a layer that was extracted from a local base image, and names the file using the
-   * provided diff id.
+   * provided diff id. A layer already cached is kept and returned as stored, whatever its
+   * compression.
    *
    * @param diffId the diff id
-   * @param compressedBlob the compressed layer blob
-   * @return the {@link CachedLayer} for the written layer
+   * @param blob the layer blob, already in {@code compression}
+   * @param compression the compression of {@code blob}
+   * @return the {@link CachedLayer} for the layer in the cache
+   * @throws CacheCorruptedException if the layer already cached was found to be corrupted
    * @throws IOException if an I/O exception occurs
    */
-  public CachedLayer writeTarLayer(DescriptorDigest diffId, Blob compressedBlob)
-      throws IOException {
-    return cacheStorageWriter.writeTarLayer(diffId, compressedBlob);
+  public CachedLayer writeTarLayer(DescriptorDigest diffId, Blob blob, LayerCompression compression)
+      throws IOException, CacheCorruptedException {
+    return cacheStorageWriter.writeTarLayer(diffId, blob, compression);
   }
 
   /**
@@ -204,14 +219,18 @@ public class Cache {
   }
 
   /**
-   * Retrieves the {@link CachedLayer} that was built from the {@code layerEntries}.
+   * Retrieves the {@link CachedLayer} that was built from the {@code layerEntries} with {@code
+   * compression}.
    *
    * @param layerEntries the layer entries to match against
-   * @return a {@link CachedLayer} that was built from {@code layerEntries}, if found
+   * @param compression the compression the layer has to be cached with
+   * @return a {@link CachedLayer} that was built from {@code layerEntries} with {@code
+   *     compression}, if found
    * @throws IOException if an I/O exception occurs
    * @throws CacheCorruptedException if the cache is corrupted
    */
-  public Optional<CachedLayer> retrieve(ImmutableList<FileEntry> layerEntries)
+  public Optional<CachedLayer> retrieve(
+      ImmutableList<FileEntry> layerEntries, LayerCompression compression)
       throws IOException, CacheCorruptedException {
     Optional<DescriptorDigest> optionalSelectedLayerDigest =
         cacheStorageReader.select(LayerEntriesSelector.generateSelector(layerEntries));
@@ -219,27 +238,29 @@ public class Cache {
       return Optional.empty();
     }
 
-    return cacheStorageReader.retrieve(optionalSelectedLayerDigest.get());
+    return cacheStorageReader.retrieveWithCompression(
+        optionalSelectedLayerDigest.get(), compression);
   }
 
   /**
    * Retrieves the {@link CachedLayer} for the layer with digest {@code layerDigest}.
    *
    * @param layerDigest the layer digest
+   * @param mediaType the media type of the layer in the image manifest
    * @return the {@link CachedLayer} referenced by the layer digest, if found
    * @throws CacheCorruptedException if the cache was found to be corrupted
    * @throws IOException if an I/O exception occurs
    */
-  public Optional<CachedLayer> retrieve(DescriptorDigest layerDigest)
+  public Optional<CachedLayer> retrieve(DescriptorDigest layerDigest, String mediaType)
       throws IOException, CacheCorruptedException {
-    return cacheStorageReader.retrieve(layerDigest);
+    return cacheStorageReader.retrieve(layerDigest, mediaType);
   }
 
   /**
    * Retrieves a {@link CachedLayer} for a local base image layer with the given diff id.
    *
    * @param diffId the diff id
-   * @return the {@link CachedLayer} with the given diff id
+   * @return the {@link CachedLayer} with the given diff id, if found with a recorded compression
    * @throws CacheCorruptedException if the cache was found to be corrupted
    * @throws IOException if an I/O exception occurs
    */

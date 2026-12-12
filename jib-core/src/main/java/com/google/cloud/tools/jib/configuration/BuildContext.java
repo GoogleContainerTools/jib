@@ -17,10 +17,12 @@
 package com.google.cloud.tools.jib.configuration;
 
 import com.google.cloud.tools.jib.api.CacheDirectoryCreationException;
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.api.LogEvent;
 import com.google.cloud.tools.jib.api.buildplan.FileEntriesLayer;
 import com.google.cloud.tools.jib.api.buildplan.ImageFormat;
 import com.google.cloud.tools.jib.cache.Cache;
+import com.google.cloud.tools.jib.cache.LayerCompressions;
 import com.google.cloud.tools.jib.event.EventHandlers;
 import com.google.cloud.tools.jib.global.JibSystemProperties;
 import com.google.cloud.tools.jib.http.FailoverHttpClient;
@@ -45,6 +47,7 @@ import java.util.Set;
 import java.util.StringJoiner;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BooleanSupplier;
 import javax.annotation.Nullable;
 
 /**
@@ -84,6 +87,8 @@ public class BuildContext implements Closeable {
     private boolean alwaysCacheBaseImage = false;
     private ImmutableListMultimap<String, String> registryMirrors = ImmutableListMultimap.of();
     private boolean enablePlatformTags = false;
+    private LayerCompression layerCompression = LayerCompression.GZIP;
+    private BooleanSupplier zstdAvailable = LayerCompressions::isZstdAvailable;
 
     private Builder() {}
 
@@ -285,12 +290,32 @@ public class BuildContext implements Closeable {
     }
 
     /**
+     * Sets the compression of the layers Jib compresses itself.
+     *
+     * @param layerCompression the layer compression
+     * @return this
+     */
+    public Builder setLayerCompression(LayerCompression layerCompression) {
+      this.layerCompression = layerCompression;
+      return this;
+    }
+
+    @VisibleForTesting
+    Builder setZstdAvailability(BooleanSupplier zstdAvailable) {
+      this.zstdAvailable = zstdAvailable;
+      return this;
+    }
+
+    /**
      * Builds a new {@link BuildContext} using the parameters passed into the builder.
      *
      * @return the corresponding build context
      * @throws CacheDirectoryCreationException if I/O exception occurs when creating cache directory
+     * @throws IllegalArgumentException if the layer compression cannot be produced
      */
     public BuildContext build() throws CacheDirectoryCreationException {
+      LayerCompressions.checkSupported(layerCompression, zstdAvailable);
+
       // Validates the parameters.
       List<String> missingFields = new ArrayList<>();
       if (baseImageConfiguration == null) {
@@ -343,7 +368,8 @@ public class BuildContext implements Closeable {
               executorService == null, // shutDownExecutorService
               alwaysCacheBaseImage,
               registryMirrors,
-              enablePlatformTags);
+              enablePlatformTags,
+              layerCompression);
 
         case 1:
           throw new IllegalStateException(missingFields.get(0) + " is required but not set");
@@ -402,6 +428,7 @@ public class BuildContext implements Closeable {
   private final boolean alwaysCacheBaseImage;
   private final ImmutableListMultimap<String, String> registryMirrors;
   private final boolean enablePlatformTags;
+  private final LayerCompression layerCompression;
 
   /** Instantiate with {@link #builder}. */
   private BuildContext(
@@ -422,7 +449,8 @@ public class BuildContext implements Closeable {
       boolean shutDownExecutorService,
       boolean alwaysCacheBaseImage,
       ImmutableListMultimap<String, String> registryMirrors,
-      boolean enablePlatformTags) {
+      boolean enablePlatformTags,
+      LayerCompression layerCompression) {
     this.baseImageConfiguration = baseImageConfiguration;
     this.targetImageConfiguration = targetImageConfiguration;
     this.additionalTargetImageTags = additionalTargetImageTags;
@@ -441,6 +469,7 @@ public class BuildContext implements Closeable {
     this.alwaysCacheBaseImage = alwaysCacheBaseImage;
     this.registryMirrors = registryMirrors;
     this.enablePlatformTags = enablePlatformTags;
+    this.layerCompression = layerCompression;
   }
 
   public ImageConfiguration getBaseImageConfiguration() {
@@ -545,6 +574,15 @@ public class BuildContext implements Closeable {
    */
   public ImmutableListMultimap<String, String> getRegistryMirrors() {
     return registryMirrors;
+  }
+
+  /**
+   * Gets the compression of the layers Jib compresses itself.
+   *
+   * @return the layer compression
+   */
+  public LayerCompression getLayerCompression() {
+    return layerCompression;
   }
 
   /**

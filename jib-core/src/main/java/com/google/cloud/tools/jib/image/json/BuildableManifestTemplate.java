@@ -42,9 +42,7 @@ public interface BuildableManifestTemplate extends ManifestTemplate {
    */
   class ContentDescriptorTemplate implements JsonTemplate {
 
-    @SuppressWarnings("unused")
-    @Nullable
-    private String mediaType;
+    @Nullable private String mediaType;
 
     @Nullable private DescriptorDigest digest;
     private long size;
@@ -60,6 +58,11 @@ public interface BuildableManifestTemplate extends ManifestTemplate {
     /** Necessary for Jackson to create from JSON. */
     @SuppressWarnings("unused")
     protected ContentDescriptorTemplate() {}
+
+    @Nullable
+    public String getMediaType() {
+      return mediaType;
+    }
 
     public long getSize() {
       return size;
@@ -135,6 +138,7 @@ public interface BuildableManifestTemplate extends ManifestTemplate {
    *
    * @param size the size of the layer.
    * @param digest the layer descriptor digest.
+   * @param mediaType the media type of the layer.
    */
-  void addLayer(long size, DescriptorDigest digest);
+  void addLayer(long size, DescriptorDigest digest, String mediaType);
 }

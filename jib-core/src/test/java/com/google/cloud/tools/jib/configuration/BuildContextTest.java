@@ -21,6 +21,7 @@ import com.google.cloud.tools.jib.api.Credential;
 import com.google.cloud.tools.jib.api.CredentialRetriever;
 import com.google.cloud.tools.jib.api.ImageReference;
 import com.google.cloud.tools.jib.api.InvalidImageReferenceException;
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.api.LogEvent;
 import com.google.cloud.tools.jib.api.buildplan.AbsoluteUnixPath;
 import com.google.cloud.tools.jib.api.buildplan.FileEntriesLayer;
@@ -268,6 +269,52 @@ public class BuildContextTest {
               + "image layers cache directory, and application layers cache directory are required "
               + "but not set",
           ex.getMessage());
+    }
+  }
+
+  @Test
+  public void testBuilder_layerCompression() throws CacheDirectoryCreationException {
+    Assert.assertEquals(
+        LayerCompression.GZIP, createBasicTestBuilder().build().getLayerCompression());
+    Assert.assertEquals(
+        LayerCompression.NONE,
+        createBasicTestBuilder()
+            .setLayerCompression(LayerCompression.NONE)
+            .build()
+            .getLayerCompression());
+    Assert.assertEquals(
+        LayerCompression.ZSTD,
+        createBasicTestBuilder()
+            .setLayerCompression(LayerCompression.of("ZSTD"))
+            .setZstdAvailability(() -> true)
+            .build()
+            .getLayerCompression());
+  }
+
+  @Test
+  public void testBuilder_unsupportedLayerCompression() throws CacheDirectoryCreationException {
+    try {
+      BuildContext.builder().setLayerCompression(LayerCompression.of(" gzip")).build();
+      Assert.fail("BuildContext should not be built with an unsupported layer compression");
+
+    } catch (IllegalArgumentException ex) {
+      Assert.assertEquals(
+          "Unsupported layer compression ' gzip'; supported values are gzip, zstd, none",
+          ex.getMessage());
+    }
+  }
+
+  @Test
+  public void testBuilder_zstdWithoutZstdJni() throws CacheDirectoryCreationException {
+    try {
+      createBasicTestBuilder()
+          .setLayerCompression(LayerCompression.ZSTD)
+          .setZstdAvailability(() -> false)
+          .build();
+      Assert.fail("BuildContext should not be built with zstd when zstd-jni is missing");
+
+    } catch (IllegalArgumentException ex) {
+      Assert.assertTrue(ex.getMessage(), ex.getMessage().contains("com.github.luben:zstd-jni"));
     }
   }
 

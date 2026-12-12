@@ -18,8 +18,10 @@ package com.google.cloud.tools.jib.cache;
 
 import com.google.cloud.tools.jib.api.DescriptorDigest;
 import com.google.cloud.tools.jib.api.ImageReference;
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.blob.Blobs;
 import com.google.cloud.tools.jib.filesystem.LockFile;
+import com.google.cloud.tools.jib.image.LayerMediaTypes;
 import com.google.cloud.tools.jib.image.json.BuildableManifestTemplate;
 import com.google.cloud.tools.jib.image.json.ContainerConfigurationTemplate;
 import com.google.cloud.tools.jib.image.json.ImageMetadataTemplate;
@@ -142,11 +144,12 @@ class CacheStorageReader {
    * Retrieves the {@link CachedLayer} for the layer with digest {@code layerDigest}.
    *
    * @param layerDigest the layer digest
+   * @param mediaType the media type of the layer in the image manifest
    * @return the {@link CachedLayer} referenced by the layer digest, if found
    * @throws CacheCorruptedException if the cache was found to be corrupted
    * @throws IOException if an I/O exception occurs
    */
-  Optional<CachedLayer> retrieve(DescriptorDigest layerDigest)
+  Optional<CachedLayer> retrieve(DescriptorDigest layerDigest, String mediaType)
       throws IOException, CacheCorruptedException {
     Path layerDirectory = cacheStorageFiles.getLayerDirectory(layerDigest);
     if (!Files.exists(layerDirectory)) {
@@ -172,46 +175,59 @@ class CacheStorageReader {
               .setLayerSize(Files.size(layerFile))
               .setLayerBlob(Blobs.from(layerFile))
               .setLayerDiffId(cacheStorageFiles.getDigestFromFilename(layerFile))
+              .setLayerMediaType(mediaType)
               .build());
     }
+  }
+
+  /**
+   * Retrieves the {@link CachedLayer} for the layer with digest {@code layerDigest}, if it was
+   * cached with {@code compression}.
+   *
+   * @param layerDigest the layer digest
+   * @param compression the compression the layer has to be recorded with
+   * @return the {@link CachedLayer} referenced by the layer digest, if found with a recorded
+   *     compression equal to {@code compression}
+   * @throws CacheCorruptedException if the cache was found to be corrupted
+   * @throws IOException if an I/O exception occurs
+   */
+  Optional<CachedLayer> retrieveWithCompression(
+      DescriptorDigest layerDigest, LayerCompression compression)
+      throws IOException, CacheCorruptedException {
+    Optional<LayerCompression> recordedCompression =
+        cacheStorageFiles.readCompression(cacheStorageFiles.getLayerDirectory(layerDigest));
+    if (!recordedCompression.isPresent() || !recordedCompression.get().equals(compression)) {
+      return Optional.empty();
+    }
+    return retrieve(layerDigest, LayerMediaTypes.forCompression(compression));
   }
 
   /**
    * Retrieves the {@link CachedLayer} for the local base image layer with the given diff ID.
    *
    * @param diffId the diff ID
-   * @return the {@link CachedLayer} referenced by the diff ID, if found
+   * @return the {@link CachedLayer} referenced by the diff ID, if found with a recorded compression
    * @throws CacheCorruptedException if the cache was found to be corrupted
    * @throws IOException if an I/O exception occurs
    */
   Optional<CachedLayer> retrieveTarLayer(DescriptorDigest diffId)
       throws IOException, CacheCorruptedException {
     Path layerDirectory = cacheStorageFiles.getLocalDirectory().resolve(diffId.getHash());
-    if (!Files.exists(layerDirectory)) {
+    Optional<LayerCompression> recordedCompression =
+        cacheStorageFiles.readCompression(layerDirectory);
+    if (!recordedCompression.isPresent()) {
       return Optional.empty();
     }
 
-    try (Stream<Path> files = Files.list(layerDirectory)) {
-      List<Path> layerFiles =
-          files.filter(CacheStorageFiles::isLayerFile).collect(Collectors.toList());
-      if (layerFiles.size() != 1) {
-        throw new CacheCorruptedException(
-            cacheStorageFiles.getCacheDirectory(),
-            "No or multiple layer files found for layer hash "
-                + diffId.getHash()
-                + " in directory: "
-                + layerDirectory);
-      }
-
-      Path layerFile = layerFiles.get(0);
-      return Optional.of(
-          CachedLayer.builder()
-              .setLayerDigest(cacheStorageFiles.getDigestFromFilename(layerFile))
-              .setLayerSize(Files.size(layerFile))
-              .setLayerBlob(Blobs.from(layerFile))
-              .setLayerDiffId(diffId)
-              .build());
-    }
+    Path layerFile = cacheStorageFiles.getLocalLayerFile(diffId);
+    return Optional.of(
+        CachedLayer.builder()
+            .setLayerDigest(cacheStorageFiles.getDigestFromFilename(layerFile))
+            .setLayerSize(Files.size(layerFile))
+            .setLayerBlob(Blobs.from(layerFile))
+            .setLayerDiffId(diffId)
+            .setLayerMediaType(LayerMediaTypes.forCompression(recordedCompression.get()))
+            .build());
   }
 
   /**

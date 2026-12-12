@@ -17,25 +17,49 @@
 package com.google.cloud.tools.jib.builder.steps;
 
 import com.google.cloud.tools.jib.api.CacheDirectoryCreationException;
+import com.google.cloud.tools.jib.api.DescriptorDigest;
 import com.google.cloud.tools.jib.api.ImageDetails;
+import com.google.cloud.tools.jib.api.LayerCompression;
+import com.google.cloud.tools.jib.blob.BlobDescriptor;
+import com.google.cloud.tools.jib.blob.Blobs;
 import com.google.cloud.tools.jib.builder.ProgressEventDispatcher;
 import com.google.cloud.tools.jib.builder.steps.LocalBaseImageSteps.LocalImage;
+import com.google.cloud.tools.jib.builder.steps.PullBaseImageStep.ImagesAndRegistryClient;
 import com.google.cloud.tools.jib.cache.Cache;
 import com.google.cloud.tools.jib.cache.CacheCorruptedException;
 import com.google.cloud.tools.jib.configuration.BuildContext;
 import com.google.cloud.tools.jib.docker.CliDockerClient;
 import com.google.cloud.tools.jib.event.EventHandlers;
 import com.google.cloud.tools.jib.filesystem.TempDirectoryProvider;
+import com.google.cloud.tools.jib.hash.Digests;
+import com.google.cloud.tools.jib.image.Layer;
+import com.google.cloud.tools.jib.image.LayerMediaTypes;
+import com.google.cloud.tools.jib.image.ReferenceLayer;
+import com.google.cloud.tools.jib.image.json.ContainerConfigurationTemplate;
 import com.google.cloud.tools.jib.json.JsonTemplateMapper;
+import com.google.common.collect.ImmutableList;
+import com.google.common.io.ByteStreams;
 import com.google.common.io.Resources;
+import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.MoreExecutors;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.DigestException;
+import java.util.List;
 import java.util.Optional;
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
+import org.apache.commons.compress.compressors.CompressorException;
+import org.apache.commons.compress.compressors.CompressorStreamFactory;
+import org.apache.commons.compress.compressors.zstandard.ZstdCompressorInputStream;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -61,16 +85,80 @@ public class LocalBaseImageStepsTest {
   @Mock private ProgressEventDispatcher.Factory childFactory;
   @Mock private ProgressEventDispatcher childDispatcher;
 
+  private Path cacheDirectory;
+
   private static Path getResource(String resource) throws URISyntaxException {
     return Paths.get(Resources.getResource(resource).toURI());
+  }
+
+  private static byte[] tarWithEntry(String name, String content) throws IOException {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (TarArchiveOutputStream out = new TarArchiveOutputStream(bytes)) {
+      addEntry(out, name, content.getBytes(StandardCharsets.UTF_8));
+    }
+    return bytes.toByteArray();
+  }
+
+  private static void addEntry(TarArchiveOutputStream out, String name, byte[] content)
+      throws IOException {
+    TarArchiveEntry entry = new TarArchiveEntry(name);
+    entry.setSize(content.length);
+    out.putArchiveEntry(entry);
+    out.write(content);
+    out.closeArchiveEntry();
+  }
+
+  private static byte[] compress(String compressorName, byte[] content) throws IOException {
+    ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+    try (OutputStream compressorStream =
+        CompressorStreamFactory.getSingleton()
+            .createCompressorOutputStream(compressorName, compressed)) {
+      compressorStream.write(content);
+    } catch (CompressorException ex) {
+      throw new IOException(ex);
+    }
+    return compressed.toByteArray();
+  }
+
+  private static DescriptorDigest digestOf(byte[] content) throws IOException {
+    return Digests.computeDigest(new ByteArrayInputStream(content)).getDigest();
+  }
+
+  private Path dockerTar(byte[][] uncompressedTars, byte[][] layerFiles) throws IOException {
+    StringBuilder layerNames = new StringBuilder();
+    StringBuilder diffIds = new StringBuilder();
+    for (int index = 0; index < layerFiles.length; index++) {
+      String separator = index == 0 ? "" : ",";
+      layerNames.append(separator).append('"').append(index).append(".tar\"");
+      diffIds.append(separator).append('"').append(digestOf(uncompressedTars[index])).append('"');
+    }
+    String manifest =
+        "[{\"Config\":\"config.json\",\"RepoTags\":[],\"Layers\":[" + layerNames + "]}]";
+    String config =
+        "{\"architecture\":\"amd64\",\"os\":\"linux\","
+            + "\"rootfs\":{\"type\":\"layers\",\"diff_ids\":["
+            + diffIds
+            + "]}}";
+
+    Path tar = temporaryFolder.newFile().toPath();
+    try (TarArchiveOutputStream out = new TarArchiveOutputStream(Files.newOutputStream(tar))) {
+      addEntry(out, "manifest.json", manifest.getBytes(StandardCharsets.UTF_8));
+      addEntry(out, "config.json", config.getBytes(StandardCharsets.UTF_8));
+      for (int index = 0; index < layerFiles.length; index++) {
+        addEntry(out, index + ".tar", layerFiles[index]);
+      }
+    }
+    return tar;
   }
 
   @Before
   public void setup() throws IOException, CacheDirectoryCreationException {
     Mockito.when(buildContext.getExecutorService())
         .thenReturn(MoreExecutors.newDirectExecutorService());
+    cacheDirectory = temporaryFolder.newFolder().toPath();
     Mockito.when(buildContext.getBaseImageLayersCache())
-        .thenReturn(Cache.withDirectory(temporaryFolder.newFolder().toPath()));
+        .thenReturn(Cache.withDirectory(cacheDirectory));
+    Mockito.when(buildContext.getLayerCompression()).thenReturn(LayerCompression.GZIP);
     Mockito.when(buildContext.getEventHandlers()).thenReturn(eventHandlers);
     Mockito.when(progressEventDispatcherFactory.create(Mockito.anyString(), Mockito.anyLong()))
         .thenReturn(progressEventDispatcher);
@@ -168,6 +256,9 @@ public class LocalBaseImageStepsTest {
     Files.copy(
         getResource("core/extraction/test-cache/local/" + diffId + "/" + digest),
         cachePath.resolve("local").resolve(diffId).resolve(digest));
+    Files.write(
+        cachePath.resolve("local").resolve(diffId).resolve("compression"),
+        "gzip".getBytes(StandardCharsets.UTF_8));
     localImage = LocalBaseImageSteps.getCachedDockerImage(cache, dockerImageDetails);
     Assert.assertFalse(localImage.isPresent());
 
@@ -178,18 +269,151 @@ public class LocalBaseImageStepsTest {
     Files.copy(
         getResource("core/extraction/test-cache/local/" + diffId + "/" + digest),
         cachePath.resolve("local").resolve(diffId).resolve(digest));
+    Files.write(
+        cachePath.resolve("local").resolve(diffId).resolve("compression"),
+        "gzip".getBytes(StandardCharsets.UTF_8));
     localImage = LocalBaseImageSteps.getCachedDockerImage(cache, dockerImageDetails);
     Assert.assertTrue(localImage.isPresent());
     LocalImage image = localImage.get();
     Assert.assertEquals(2, image.configurationTemplate.getLayerCount());
     Assert.assertEquals(2, image.layers.size());
+    Assert.assertEquals(
+        "application/vnd.oci.image.layer.v1.tar+gzip",
+        Futures.getUnchecked(image.layers.get(0)).getMediaType());
+    Assert.assertEquals(
+        "application/vnd.oci.image.layer.v1.tar+gzip",
+        Futures.getUnchecked(image.layers.get(1)).getMediaType());
+
+    // Another recorded compression
+    Path compressionFile = cachePath.resolve("local").resolve(diffId).resolve("compression");
+    Files.write(compressionFile, "zstd".getBytes(StandardCharsets.UTF_8));
+    localImage = LocalBaseImageSteps.getCachedDockerImage(cache, dockerImageDetails);
+    Assert.assertTrue(localImage.isPresent());
+    Assert.assertEquals(
+        "application/vnd.oci.image.layer.v1.tar+gzip",
+        Futures.getUnchecked(localImage.get().layers.get(0)).getMediaType());
+    Assert.assertEquals(
+        "application/vnd.oci.image.layer.v1.tar+zstd",
+        Futures.getUnchecked(localImage.get().layers.get(1)).getMediaType());
+
+    // No recorded compression
+    Files.delete(compressionFile);
+    localImage = LocalBaseImageSteps.getCachedDockerImage(cache, dockerImageDetails);
+    Assert.assertFalse(localImage.isPresent());
   }
 
   @Test
-  public void testIsGzipped() throws URISyntaxException, IOException {
-    Assert.assertTrue(
-        LocalBaseImageSteps.isGzipped(getResource("core/extraction/compressed.tar.gz")));
-    Assert.assertFalse(
-        LocalBaseImageSteps.isGzipped(getResource("core/extraction/not-compressed.tar")));
+  public void testCacheDockerImageTar_everyLayerIsSniffed() throws Exception {
+    byte[] tarA = tarWithEntry("a", "layer A");
+    byte[] tarB = tarWithEntry("b", "layer B");
+    byte[] tarC = tarWithEntry("c", "layer C");
+    byte[] gzipA = compress(CompressorStreamFactory.GZIP, tarA);
+    byte[] zstdB = compress(CompressorStreamFactory.ZSTANDARD, tarB);
+    Mockito.when(buildContext.getLayerCompression()).thenReturn(LayerCompression.NONE);
+
+    LocalImage result =
+        LocalBaseImageSteps.cacheDockerImageTar(
+            buildContext,
+            dockerTar(new byte[][] {tarA, tarB, tarC}, new byte[][] {gzipA, zstdB, tarC}),
+            progressEventDispatcherFactory,
+            tempDirectoryProvider);
+
+    Assert.assertEquals(3, result.layers.size());
+    PreparedLayer layerA = result.layers.get(0).get();
+    PreparedLayer layerB = result.layers.get(1).get();
+    PreparedLayer layerC = result.layers.get(2).get();
+    Assert.assertEquals("application/vnd.oci.image.layer.v1.tar+gzip", layerA.getMediaType());
+    Assert.assertEquals("application/vnd.oci.image.layer.v1.tar+zstd", layerB.getMediaType());
+    Assert.assertEquals("application/vnd.oci.image.layer.v1.tar", layerC.getMediaType());
+    Assert.assertEquals(digestOf(gzipA), layerA.getBlobDescriptor().getDigest());
+    Assert.assertEquals(digestOf(zstdB), layerB.getBlobDescriptor().getDigest());
+    Assert.assertEquals(digestOf(tarC), layerC.getBlobDescriptor().getDigest());
+    Assert.assertEquals(digestOf(tarA), layerA.getDiffId());
+    Assert.assertEquals(digestOf(tarB), layerB.getDiffId());
+    Assert.assertEquals(digestOf(tarC), layerC.getDiffId());
+  }
+
+  @Test
+  public void testCacheDockerImageTar_uncompressedLayerUsesConfiguredCompression()
+      throws Exception {
+    byte[] tar = tarWithEntry("a", "layer A");
+    Mockito.when(buildContext.getLayerCompression()).thenReturn(LayerCompression.ZSTD);
+
+    LocalImage result =
+        LocalBaseImageSteps.cacheDockerImageTar(
+            buildContext,
+            dockerTar(new byte[][] {tar}, new byte[][] {tar}),
+            progressEventDispatcherFactory,
+            tempDirectoryProvider);
+
+    PreparedLayer layer = result.layers.get(0).get();
+    Assert.assertEquals("application/vnd.oci.image.layer.v1.tar+zstd", layer.getMediaType());
+    Assert.assertEquals(digestOf(tar), layer.getDiffId());
+    try (InputStream decompressed =
+        new ZstdCompressorInputStream(
+            new ByteArrayInputStream(Blobs.writeToByteArray(layer.getBlob())))) {
+      Assert.assertArrayEquals(tar, ByteStreams.toByteArray(decompressed));
+    }
+  }
+
+  @Test
+  public void testCacheDockerImageTar_cachedGzipLayerIsReusedWhenConfiguredZstd() throws Exception {
+    byte[] tar = tarWithEntry("a", "layer A");
+    Path dockerTar = dockerTar(new byte[][] {tar}, new byte[][] {tar});
+
+    PreparedLayer first =
+        LocalBaseImageSteps.cacheDockerImageTar(
+                buildContext, dockerTar, progressEventDispatcherFactory, tempDirectoryProvider)
+            .layers
+            .get(0)
+            .get();
+    Assert.assertEquals("application/vnd.oci.image.layer.v1.tar+gzip", first.getMediaType());
+
+    Mockito.when(buildContext.getLayerCompression()).thenReturn(LayerCompression.ZSTD);
+    PreparedLayer second =
+        LocalBaseImageSteps.cacheDockerImageTar(
+                buildContext, dockerTar, progressEventDispatcherFactory, tempDirectoryProvider)
+            .layers
+            .get(0)
+            .get();
+
+    Assert.assertEquals("application/vnd.oci.image.layer.v1.tar+gzip", second.getMediaType());
+    Assert.assertEquals(
+        first.getBlobDescriptor().getDigest(), second.getBlobDescriptor().getDigest());
+    Path compressionFile =
+        cacheDirectory.resolve("local").resolve(digestOf(tar).getHash()).resolve("compression");
+    Assert.assertEquals(
+        "gzip", new String(Files.readAllBytes(compressionFile), StandardCharsets.UTF_8));
+  }
+
+  @Test
+  public void testReturnImageAndRegistryClientStep_keepsLayerMediaTypes() throws Exception {
+    DescriptorDigest zstdDigest = digestOf(new byte[] {1});
+    DescriptorDigest gzipDigest = digestOf(new byte[] {2});
+    DescriptorDigest zstdDiffId = digestOf(new byte[] {3});
+    DescriptorDigest gzipDiffId = digestOf(new byte[] {4});
+    ContainerConfigurationTemplate configurationTemplate = new ContainerConfigurationTemplate();
+    configurationTemplate.addLayerDiffId(zstdDiffId);
+    configurationTemplate.addLayerDiffId(gzipDiffId);
+    List<PreparedLayer> layers =
+        ImmutableList.of(
+            new PreparedLayer.Builder(
+                    new ReferenceLayer(
+                        new BlobDescriptor(1, zstdDigest), zstdDiffId, LayerMediaTypes.OCI_ZSTD))
+                .build(),
+            new PreparedLayer.Builder(
+                    new ReferenceLayer(
+                        new BlobDescriptor(1, gzipDigest), gzipDiffId, LayerMediaTypes.OCI_GZIP))
+                .build());
+
+    ImagesAndRegistryClient result =
+        LocalBaseImageSteps.returnImageAndRegistryClientStep(layers, configurationTemplate).call();
+
+    List<Layer> baseImageLayers = result.images.get(0).getLayers();
+    Assert.assertEquals(2, baseImageLayers.size());
+    Assert.assertEquals(
+        "application/vnd.docker.image.rootfs.diff.tar.zstd", baseImageLayers.get(0).getMediaType());
+    Assert.assertEquals(
+        "application/vnd.docker.image.rootfs.diff.tar.gzip", baseImageLayers.get(1).getMediaType());
   }
 }

@@ -17,6 +17,7 @@
 package com.google.cloud.tools.jib.builder.steps;
 
 import com.google.cloud.tools.jib.api.DescriptorDigest;
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.api.LogEvent;
 import com.google.cloud.tools.jib.api.RegistryException;
 import com.google.cloud.tools.jib.builder.ProgressEventDispatcher;
@@ -28,6 +29,8 @@ import com.google.cloud.tools.jib.cache.CachedLayer;
 import com.google.cloud.tools.jib.configuration.BuildContext;
 import com.google.cloud.tools.jib.event.EventHandlers;
 import com.google.cloud.tools.jib.image.Layer;
+import com.google.cloud.tools.jib.image.LayerMediaTypes;
+import com.google.cloud.tools.jib.image.LayerPropertyNotFoundException;
 import com.google.cloud.tools.jib.registry.RegistryClient;
 import com.google.common.base.Verify;
 import java.io.IOException;
@@ -104,6 +107,7 @@ class ObtainBaseImageLayerStep implements Callable<PreparedLayer> {
   public PreparedLayer call() throws IOException, CacheCorruptedException, RegistryException {
     EventHandlers eventHandlers = buildContext.getEventHandlers();
     DescriptorDigest layerDigest = layer.getBlobDescriptor().getDigest();
+    warnIfMislabelled(eventHandlers, layerDigest);
     try (ProgressEventDispatcher progressEventDispatcher =
             progressEventDispatcherFactory.create("checking base image layer " + layerDigest, 1);
         TimerEventDispatcher ignored =
@@ -121,7 +125,7 @@ class ObtainBaseImageLayerStep implements Callable<PreparedLayer> {
       Cache cache = buildContext.getBaseImageLayersCache();
 
       // Checks if the layer already exists in the cache.
-      Optional<CachedLayer> optionalCachedLayer = cache.retrieve(layerDigest);
+      Optional<CachedLayer> optionalCachedLayer = cache.retrieve(layerDigest, layer.getMediaType());
       if (optionalCachedLayer.isPresent()) {
         CachedLayer cachedLayer = optionalCachedLayer.get();
         return new PreparedLayer.Builder(cachedLayer).setStateInTarget(stateInTarget).build();
@@ -143,9 +147,44 @@ class ObtainBaseImageLayerStep implements Callable<PreparedLayer> {
                     .pullBlob(
                         layerDigest,
                         progressEventDispatcherWrapper::setProgressTarget,
-                        progressEventDispatcherWrapper::dispatchProgress));
+                        progressEventDispatcherWrapper::dispatchProgress),
+                layer.getMediaType(),
+                getConfigDiffId());
         return new PreparedLayer.Builder(cachedLayer).setStateInTarget(stateInTarget).build();
       }
+    }
+  }
+
+  /** Warns when the media type of the layer contradicts its digest and diff ID. */
+  private void warnIfMislabelled(EventHandlers eventHandlers, DescriptorDigest layerDigest) {
+    Optional<LayerCompression> declared = LayerMediaTypes.getCompression(layer.getMediaType());
+    DescriptorDigest configDiffId = getConfigDiffId();
+    if (!declared.isPresent() || configDiffId == null) {
+      return;
+    }
+    // An uncompressed layer is its own diff, so its digest is its diff ID.
+    boolean uncompressed = configDiffId.equals(layerDigest);
+    if (uncompressed != LayerCompression.NONE.equals(declared.get())) {
+      eventHandlers.dispatch(
+          LogEvent.warn(
+              "Base image layer "
+                  + layerDigest
+                  + " is declared as "
+                  + layer.getMediaType()
+                  + (uncompressed
+                      ? " but is not compressed (its digest equals its diff ID)"
+                      : " but is not uncompressed (its digest differs from its diff ID)")
+                  + "; keeping the declared media type"));
+    }
+  }
+
+  /** Gets the diff ID the image configuration has for the layer; V2.1 images have none. */
+  @Nullable
+  private DescriptorDigest getConfigDiffId() {
+    try {
+      return layer.getDiffId();
+    } catch (LayerPropertyNotFoundException ex) {
+      return null;
     }
   }
 }

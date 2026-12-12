@@ -18,6 +18,7 @@ package com.google.cloud.tools.jib.cache;
 
 import com.google.cloud.tools.jib.api.DescriptorDigest;
 import com.google.cloud.tools.jib.blob.Blobs;
+import com.google.cloud.tools.jib.image.LayerMediaTypes;
 import java.io.IOException;
 import org.hamcrest.CoreMatchers;
 import org.hamcrest.MatcherAssert;
@@ -59,6 +60,18 @@ public class CachedLayerTest {
     } catch (NullPointerException ex) {
       MatcherAssert.assertThat(ex.getMessage(), CoreMatchers.containsString("layerBlob"));
     }
+
+    try {
+      CachedLayer.builder()
+          .setLayerDigest(mockLayerDigest)
+          .setLayerDiffId(mockLayerDiffId)
+          .setLayerBlob(Blobs.from("layerBlob"))
+          .build();
+      Assert.fail("missing required");
+
+    } catch (NullPointerException ex) {
+      Assert.assertEquals("layerMediaType required", ex.getMessage());
+    }
   }
 
   @Test
@@ -67,7 +80,8 @@ public class CachedLayerTest {
         CachedLayer.builder()
             .setLayerDigest(mockLayerDigest)
             .setLayerDiffId(mockLayerDiffId)
-            .setLayerSize(1337);
+            .setLayerSize(1337)
+            .setLayerMediaType(LayerMediaTypes.OCI_ZSTD);
     Assert.assertFalse(cachedLayerBuilder.hasLayerBlob());
     cachedLayerBuilder.setLayerBlob(Blobs.from("layerBlob"));
     Assert.assertTrue(cachedLayerBuilder.hasLayerBlob());
@@ -76,5 +90,6 @@ public class CachedLayerTest {
     Assert.assertEquals(mockLayerDiffId, cachedLayer.getDiffId());
     Assert.assertEquals(1337, cachedLayer.getSize());
     Assert.assertEquals("layerBlob", Blobs.writeToString(cachedLayer.getBlob()));
+    Assert.assertEquals("application/vnd.oci.image.layer.v1.tar+zstd", cachedLayer.getMediaType());
   }
 }

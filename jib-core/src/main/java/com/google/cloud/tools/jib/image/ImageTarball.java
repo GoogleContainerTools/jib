@@ -96,7 +96,8 @@ public class ImageTarball {
 
       tarStreamBuilder.addBlobEntry(
           layer.getBlob(), size, BLOB_PREFIX + digest.getHash(), TAR_ENTRY_MODIFICATION_TIME);
-      manifest.addLayer(size, digest);
+      manifest.addLayer(
+          size, digest, LayerMediaTypes.forFormat(layer.getMediaType(), OciManifestTemplate.class));
     }
 
     // Adds the container configuration to the tarball and manifest

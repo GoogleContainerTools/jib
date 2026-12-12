@@ -167,6 +167,13 @@ public class CacheStorageFilesTest {
   }
 
   @Test
+  public void testGetCompressionFile() {
+    Assert.assertEquals(
+        Paths.get("cache/directory/layers/dir/compression"),
+        TEST_CACHE_STORAGE_FILES.getCompressionFile(Paths.get("cache/directory/layers/dir")));
+  }
+
+  @Test
   public void testGetImagesDirectory() {
     Assert.assertEquals(
         Paths.get("cache/directory/images"), TEST_CACHE_STORAGE_FILES.getImagesDirectory());

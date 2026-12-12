@@ -22,6 +22,7 @@ import com.google.cloud.tools.jib.api.DescriptorDigest;
 import com.google.cloud.tools.jib.api.DockerClient;
 import com.google.cloud.tools.jib.api.ImageDetails;
 import com.google.cloud.tools.jib.api.ImageReference;
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.blob.Blob;
 import com.google.cloud.tools.jib.blob.BlobDescriptor;
 import com.google.cloud.tools.jib.blob.Blobs;
@@ -31,6 +32,7 @@ import com.google.cloud.tools.jib.builder.steps.PullBaseImageStep.ImagesAndRegis
 import com.google.cloud.tools.jib.cache.Cache;
 import com.google.cloud.tools.jib.cache.CacheCorruptedException;
 import com.google.cloud.tools.jib.cache.CachedLayer;
+import com.google.cloud.tools.jib.cache.LayerCompressions;
 import com.google.cloud.tools.jib.configuration.BuildContext;
 import com.google.cloud.tools.jib.docker.json.DockerManifestEntryTemplate;
 import com.google.cloud.tools.jib.event.progress.ThrottledAccumulatingConsumer;
@@ -39,6 +41,7 @@ import com.google.cloud.tools.jib.hash.Digests;
 import com.google.cloud.tools.jib.http.NotifyingOutputStream;
 import com.google.cloud.tools.jib.image.Image;
 import com.google.cloud.tools.jib.image.LayerCountMismatchException;
+import com.google.cloud.tools.jib.image.LayerMediaTypes;
 import com.google.cloud.tools.jib.image.json.ContainerConfigurationTemplate;
 import com.google.cloud.tools.jib.image.json.JsonToImageTranslator;
 import com.google.cloud.tools.jib.image.json.V22ManifestTemplate;
@@ -49,6 +52,7 @@ import com.google.common.io.ByteStreams;
 import com.google.common.util.concurrent.Futures;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.DigestException;
@@ -59,8 +63,6 @@ import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
-import java.util.zip.GZIPInputStream;
-import java.util.zip.GZIPOutputStream;
 
 /** Extracts a tar file base image. */
 public class LocalBaseImageSteps {
@@ -78,23 +80,6 @@ public class LocalBaseImageSteps {
   }
 
   private LocalBaseImageSteps() {}
-
-  /**
-   * Checks the first two bytes of a file to see if it has been gzipped.
-   *
-   * @param path the file to check
-   * @return {@code true} if the file is gzipped, {@code false} if not
-   * @throws IOException if reading the file fails
-   * @see <a href="http://www.zlib.org/rfc-gzip.html#file-format">GZIP file format</a>
-   */
-  @VisibleForTesting
-  static boolean isGzipped(Path path) throws IOException {
-    try (InputStream inputStream = Files.newInputStream(path)) {
-      inputStream.mark(2);
-      int magic = (inputStream.read() & 0xff) | ((inputStream.read() << 8) & 0xff00);
-      return magic == GZIPInputStream.GZIP_MAGIC;
-    }
-  }
 
   static Callable<LocalImage> retrieveDockerDaemonLayersStep(
       BuildContext buildContext,
@@ -162,7 +147,10 @@ public class LocalBaseImageSteps {
       V22ManifestTemplate v22Manifest = new V22ManifestTemplate();
       for (PreparedLayer layer : layers) {
         BlobDescriptor descriptor = layer.getBlobDescriptor();
-        v22Manifest.addLayer(descriptor.getSize(), descriptor.getDigest());
+        v22Manifest.addLayer(
+            descriptor.getSize(),
+            descriptor.getDigest(),
+            LayerMediaTypes.forFormat(layer.getMediaType(), V22ManifestTemplate.class));
       }
 
       BlobDescriptor configDescriptor = Digests.computeDigest(configurationTemplate);
@@ -245,11 +233,6 @@ public class LocalBaseImageSteps {
           .getBaseImageLayersCache()
           .writeLocalConfig(originalConfigDescriptor.getDigest(), configurationTemplate);
 
-      // Check the first layer to see if the layers are compressed already. 'docker save' output
-      // is uncompressed, but a jib-built tar has compressed layers.
-      boolean layersAreCompressed =
-          !layerFiles.isEmpty() && isGzipped(destination.resolve(layerFiles.get(0)));
-
       // Process layer blobs
       try (ProgressEventDispatcher progressEventDispatcher =
           progressEventDispatcherFactory.create(
@@ -268,7 +251,7 @@ public class LocalBaseImageSteps {
                           buildContext.getBaseImageLayersCache(),
                           diffId,
                           layerFile,
-                          layersAreCompressed,
+                          buildContext.getLayerCompression(),
                           layerProgressDispatcherFactory)));
         }
         return new LocalImage(preparedLayers, configurationTemplate);
@@ -280,7 +263,7 @@ public class LocalBaseImageSteps {
       Cache cache,
       DescriptorDigest diffId,
       Path layerFile,
-      boolean layersAreCompressed,
+      LayerCompression configuredCompression,
       ProgressEventDispatcher.Factory progressEventDispatcherFactory)
       throws IOException, CacheCorruptedException {
     try (ProgressEventDispatcher childDispatcher =
@@ -295,8 +278,10 @@ public class LocalBaseImageSteps {
       }
 
       // Just write layers that are already compressed
-      if (layersAreCompressed) {
-        return new PreparedLayer.Builder(cache.writeTarLayer(diffId, Blobs.from(layerFile)))
+      Optional<LayerCompression> detected = LayerCompressions.detect(layerFile);
+      if (detected.isPresent()) {
+        return new PreparedLayer.Builder(
+                cache.writeTarLayer(diffId, Blobs.from(layerFile), detected.get()))
             .build();
       }
 
@@ -304,14 +289,17 @@ public class LocalBaseImageSteps {
       Blob compressedBlob =
           Blobs.from(
               outputStream -> {
-                try (GZIPOutputStream compressorStream = new GZIPOutputStream(outputStream);
+                try (OutputStream compressorStream =
+                        LayerCompressions.compress(configuredCompression, outputStream);
                     NotifyingOutputStream notifyingOutputStream =
                         new NotifyingOutputStream(compressorStream, throttledProgressReporter)) {
                   Blobs.from(layerFile).writeTo(notifyingOutputStream);
                 }
               },
               true);
-      return new PreparedLayer.Builder(cache.writeTarLayer(diffId, compressedBlob)).build();
+      return new PreparedLayer.Builder(
+              cache.writeTarLayer(diffId, compressedBlob, configuredCompression))
+          .build();
     }
   }
 }

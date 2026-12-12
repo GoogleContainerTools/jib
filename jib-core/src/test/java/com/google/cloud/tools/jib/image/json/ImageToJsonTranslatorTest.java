@@ -26,6 +26,7 @@ import com.google.cloud.tools.jib.configuration.DockerHealthCheck;
 import com.google.cloud.tools.jib.hash.Digests;
 import com.google.cloud.tools.jib.image.Image;
 import com.google.cloud.tools.jib.image.Layer;
+import com.google.cloud.tools.jib.image.LayerMediaTypes;
 import com.google.cloud.tools.jib.image.LayerPropertyNotFoundException;
 import com.google.cloud.tools.jib.json.JsonTemplate;
 import com.google.cloud.tools.jib.json.JsonTemplateMapper;
@@ -44,12 +45,45 @@ import java.security.DigestException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import org.junit.Assert;
 import org.junit.Test;
 
 /** Tests for {@link ImageToJsonTranslator}. */
 public class ImageToJsonTranslatorTest {
+
+  private static Layer newLayer(DescriptorDigest digest, String mediaType) {
+    return new Layer() {
+
+      @Override
+      public Blob getBlob() throws LayerPropertyNotFoundException {
+        return Blobs.from("ignored");
+      }
+
+      @Override
+      public BlobDescriptor getBlobDescriptor() throws LayerPropertyNotFoundException {
+        return new BlobDescriptor(1000, digest);
+      }
+
+      @Override
+      public DescriptorDigest getDiffId() throws LayerPropertyNotFoundException {
+        return digest;
+      }
+
+      @Override
+      public String getMediaType() {
+        return mediaType;
+      }
+    };
+  }
+
+  private static List<String> layerMediaTypes(BuildableManifestTemplate manifestTemplate) {
+    return manifestTemplate.getLayers().stream()
+        .map(BuildableManifestTemplate.ContentDescriptorTemplate::getMediaType)
+        .collect(Collectors.toList());
+  }
 
   private ImageToJsonTranslator imageToJsonTranslator;
 
@@ -83,24 +117,7 @@ public class ImageToJsonTranslatorTest {
     DescriptorDigest fakeDigest =
         DescriptorDigest.fromDigest(
             "sha256:8c662931926fa990b41da3c9f42663a537ccd498130030f9149173a0493832ad");
-    testImageBuilder.addLayer(
-        new Layer() {
-
-          @Override
-          public Blob getBlob() throws LayerPropertyNotFoundException {
-            return Blobs.from("ignored");
-          }
-
-          @Override
-          public BlobDescriptor getBlobDescriptor() throws LayerPropertyNotFoundException {
-            return new BlobDescriptor(1000, fakeDigest);
-          }
-
-          @Override
-          public DescriptorDigest getDiffId() throws LayerPropertyNotFoundException {
-            return fakeDigest;
-          }
-        });
+    testImageBuilder.addLayer(newLayer(fakeDigest, LayerMediaTypes.DOCKER_GZIP));
     testImageBuilder.addHistory(
         HistoryEntry.builder()
             .setCreationTimestamp(Instant.EPOCH)
@@ -142,6 +159,37 @@ public class ImageToJsonTranslatorTest {
   public void testGetManifest_oci() throws URISyntaxException, IOException, DigestException {
     setUp(OciManifestTemplate.class);
     testGetManifest(OciManifestTemplate.class, "core/json/translated_ocimanifest.json");
+  }
+
+  @Test
+  public void testGetManifest_translatesLayerMediaTypes()
+      throws DigestException, LayerPropertyNotFoundException {
+    DescriptorDigest fakeDigest =
+        DescriptorDigest.fromDigest(
+            "sha256:8c662931926fa990b41da3c9f42663a537ccd498130030f9149173a0493832ad");
+    Image image =
+        Image.builder(V22ManifestTemplate.class)
+            .addLayer(newLayer(fakeDigest, LayerMediaTypes.DOCKER_GZIP))
+            .addLayer(newLayer(fakeDigest, LayerMediaTypes.OCI_ZSTD))
+            .addLayer(newLayer(fakeDigest, "application/vnd.oci.image.layer.v1.tar+foo"))
+            .build();
+    ImageToJsonTranslator translator = new ImageToJsonTranslator(image);
+    BlobDescriptor configDescriptor = new BlobDescriptor(1000, fakeDigest);
+
+    Assert.assertEquals(
+        ImmutableList.of(
+            "application/vnd.oci.image.layer.v1.tar+gzip",
+            "application/vnd.oci.image.layer.v1.tar+zstd",
+            "application/vnd.oci.image.layer.v1.tar+foo"),
+        layerMediaTypes(
+            translator.getManifestTemplate(OciManifestTemplate.class, configDescriptor)));
+    Assert.assertEquals(
+        ImmutableList.of(
+            "application/vnd.docker.image.rootfs.diff.tar.gzip",
+            "application/vnd.docker.image.rootfs.diff.tar.zstd",
+            "application/vnd.oci.image.layer.v1.tar+foo"),
+        layerMediaTypes(
+            translator.getManifestTemplate(V22ManifestTemplate.class, configDescriptor)));
   }
 
   @Test

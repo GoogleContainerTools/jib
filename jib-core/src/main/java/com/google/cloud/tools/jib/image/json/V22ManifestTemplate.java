@@ -64,10 +64,6 @@ public class V22ManifestTemplate implements BuildableManifestTemplate {
   private static final String CONTAINER_CONFIGURATION_MEDIA_TYPE =
       "application/vnd.docker.container.image.v1+json";
 
-  /** The Docker V2.2 layer media type. */
-  private static final String LAYER_MEDIA_TYPE =
-      "application/vnd.docker.image.rootfs.diff.tar.gzip";
-
   private final int schemaVersion = 2;
 
   @SuppressWarnings("unused")
@@ -106,7 +102,7 @@ public class V22ManifestTemplate implements BuildableManifestTemplate {
   }
 
   @Override
-  public void addLayer(long size, DescriptorDigest digest) {
-    layers.add(new ContentDescriptorTemplate(LAYER_MEDIA_TYPE, size, digest));
+  public void addLayer(long size, DescriptorDigest digest, String mediaType) {
+    layers.add(new ContentDescriptorTemplate(mediaType, size, digest));
   }
 }

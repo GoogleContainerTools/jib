@@ -4,10 +4,13 @@ All notable changes to this project will be documented in this file.
 ## [unreleased]
 
 ### Added
+- feat: `JibContainerBuilder.setLayerCompression()` chooses the compression of the layers Jib builds: gzip (default), zstd or none ([#3822](https://github.com/GoogleContainerTools/jib/issues/3822))
 
 ### Changed
 
 ### Fixed
+- fix: base image layers keep the media type they were pulled with, so zstd layers are no longer labelled as gzip ([#4545](https://github.com/GoogleContainerTools/jib/issues/4545))
+- fix: base images with uncompressed layers no longer fail with `No Compressor found for the stream signature` ([#4382](https://github.com/GoogleContainerTools/jib/issues/4382), [#4389](https://github.com/GoogleContainerTools/jib/issues/4389))
 
 ## 0.28.4
 

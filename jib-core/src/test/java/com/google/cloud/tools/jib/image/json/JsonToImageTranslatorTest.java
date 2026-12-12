@@ -35,6 +35,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.DigestException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +45,33 @@ import org.junit.Test;
 
 /** Tests for {@link JsonToImageTranslator}. */
 public class JsonToImageTranslatorTest {
+
+  private static final String LAYER_1_SIZE_AND_DIGEST =
+      "\"size\":1000000,"
+          + "\"digest\":\"sha256:4945ba5011739b0b98c4a41afe224e417f47c7c99b2ce76830999c9a0861b236\"";
+  private static final String LAYER_2_SIZE_AND_DIGEST =
+      "\"size\":2000000,"
+          + "\"digest\":\"sha256:5bd451067f9ab05e97cda8476c82f86d9b69c2dffb60a8ad2fe3723942544ab3\"";
+
+  private static ContainerConfigurationTemplate containerConfigWithDiffIds(int layerCount)
+      throws DigestException {
+    ContainerConfigurationTemplate containerConfigurationTemplate =
+        new ContainerConfigurationTemplate();
+    for (int layerIndex = 0; layerIndex < layerCount; layerIndex++) {
+      containerConfigurationTemplate.addLayerDiffId(
+          DescriptorDigest.fromDigest(
+              "sha256:8c662931926fa990b41da3c9f42663a537ccd498130030f9149173a0493832ad"));
+    }
+    return containerConfigurationTemplate;
+  }
+
+  private static List<String> getLayerMediaTypes(Image image) {
+    List<String> mediaTypes = new ArrayList<>();
+    for (Layer layer : image.getLayers()) {
+      mediaTypes.add(layer.getMediaType());
+    }
+    return mediaTypes;
+  }
 
   @Test
   public void testToImage_v21()
@@ -83,6 +111,93 @@ public class JsonToImageTranslatorTest {
       throws IOException, LayerPropertyNotFoundException, LayerCountMismatchException,
           DigestException, URISyntaxException, BadContainerConfigurationFormatException {
     testToImage_buildable("core/json/ocimanifest.json", OciManifestTemplate.class);
+  }
+
+  @Test
+  public void testToImage_keepsLayerMediaTypes()
+      throws IOException, LayerPropertyNotFoundException, LayerCountMismatchException,
+          DigestException, BadContainerConfigurationFormatException {
+    OciManifestTemplate manifestTemplate =
+        JsonTemplateMapper.readJson(
+            "{\"schemaVersion\":2,\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\","
+                + "\"layers\":["
+                + "{\"mediaType\":\"application/vnd.oci.image.layer.v1.tar+zstd\","
+                + LAYER_1_SIZE_AND_DIGEST
+                + "},"
+                + "{\"mediaType\":\"application/vnd.oci.image.layer.v1.tar+foo\","
+                + LAYER_2_SIZE_AND_DIGEST
+                + "}]}",
+            OciManifestTemplate.class);
+
+    Image image = JsonToImageTranslator.toImage(manifestTemplate, containerConfigWithDiffIds(2));
+
+    Assert.assertEquals(
+        Arrays.asList(
+            "application/vnd.oci.image.layer.v1.tar+zstd",
+            "application/vnd.oci.image.layer.v1.tar+foo"),
+        getLayerMediaTypes(image));
+  }
+
+  @Test
+  public void testToImage_layerWithoutMediaType()
+      throws IOException, LayerPropertyNotFoundException, LayerCountMismatchException,
+          DigestException, BadContainerConfigurationFormatException {
+    String layersJson = "\"layers\":[{" + LAYER_1_SIZE_AND_DIGEST + "}]}";
+
+    OciManifestTemplate ociManifestTemplate =
+        JsonTemplateMapper.readJson(
+            "{\"schemaVersion\":2,\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\","
+                + layersJson,
+            OciManifestTemplate.class);
+    Assert.assertEquals(
+        Arrays.asList("application/vnd.oci.image.layer.v1.tar+gzip"),
+        getLayerMediaTypes(
+            JsonToImageTranslator.toImage(ociManifestTemplate, containerConfigWithDiffIds(1))));
+
+    V22ManifestTemplate v22ManifestTemplate =
+        JsonTemplateMapper.readJson(
+            "{\"schemaVersion\":2,"
+                + "\"mediaType\":\"application/vnd.docker.distribution.manifest.v2+json\","
+                + layersJson,
+            V22ManifestTemplate.class);
+    Assert.assertEquals(
+        Arrays.asList("application/vnd.docker.image.rootfs.diff.tar.gzip"),
+        getLayerMediaTypes(
+            JsonToImageTranslator.toImage(v22ManifestTemplate, containerConfigWithDiffIds(1))));
+  }
+
+  @Test
+  public void testToImage_foreignLayerBecomesOrdinaryLayer()
+      throws IOException, LayerPropertyNotFoundException, LayerCountMismatchException,
+          DigestException, BadContainerConfigurationFormatException {
+    V22ManifestTemplate v22ManifestTemplate =
+        JsonTemplateMapper.readJson(
+            "{\"schemaVersion\":2,"
+                + "\"mediaType\":\"application/vnd.docker.distribution.manifest.v2+json\","
+                + "\"layers\":["
+                + "{\"mediaType\":\"application/vnd.docker.image.rootfs.foreign.diff.tar.gzip\","
+                + LAYER_1_SIZE_AND_DIGEST
+                + ",\"urls\":[\"https://mcr.microsoft.com/v2/windows/nanoserver/blobs/"
+                + "sha256:4945ba5011739b0b98c4a41afe224e417f47c7c99b2ce76830999c9a0861b236\"]"
+                + "}]}",
+            V22ManifestTemplate.class);
+    Assert.assertEquals(
+        Arrays.asList("application/vnd.docker.image.rootfs.diff.tar.gzip"),
+        getLayerMediaTypes(
+            JsonToImageTranslator.toImage(v22ManifestTemplate, containerConfigWithDiffIds(1))));
+
+    OciManifestTemplate ociManifestTemplate =
+        JsonTemplateMapper.readJson(
+            "{\"schemaVersion\":2,\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\","
+                + "\"layers\":["
+                + "{\"mediaType\":\"application/vnd.oci.image.layer.nondistributable.v1.tar+zstd\","
+                + LAYER_1_SIZE_AND_DIGEST
+                + "}]}",
+            OciManifestTemplate.class);
+    Assert.assertEquals(
+        Arrays.asList("application/vnd.oci.image.layer.v1.tar+zstd"),
+        getLayerMediaTypes(
+            JsonToImageTranslator.toImage(ociManifestTemplate, containerConfigWithDiffIds(1))));
   }
 
   @Test

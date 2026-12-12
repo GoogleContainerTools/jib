@@ -5,7 +5,7 @@ plugins {
 }
 
 java {
-  // Feature to handle base image layers compressed with zstd instead of gzip
+  // Feature to produce zstd layers; reading zstd base layers does not need it
   // Will need to re-assess the optional dependency when zstd becomes widely used
   registerFeature('zstdSupport') {
     usingSourceSet(sourceSets.main)

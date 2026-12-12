@@ -18,9 +18,18 @@ package com.google.cloud.tools.jib.cache;
 
 import com.google.cloud.tools.jib.api.DescriptorDigest;
 import com.google.cloud.tools.jib.api.ImageReference;
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.common.base.Splitter;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.security.DigestException;
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /** Resolves the files used in the default cache storage engine. */
 class CacheStorageFiles {
@@ -31,6 +40,7 @@ class CacheStorageFiles {
   private static final String SELECTORS_DIRECTORY = "selectors";
   private static final String TEMPORARY_DIRECTORY = "tmp";
   private static final String TEMPORARY_LAYER_FILE_NAME = ".tmp.layer";
+  private static final String COMPRESSION_FILE_NAME = "compression";
 
   /**
    * Returns whether or not {@code file} is a layer contents file.
@@ -95,6 +105,61 @@ class CacheStorageFiles {
    */
   String getLayerFilename(DescriptorDigest layerDiffId) {
     return layerDiffId.getHash();
+  }
+
+  /**
+   * Resolves the file holding the name of the compression of the layer in {@code layerDirectory}.
+   *
+   * @param layerDirectory the directory of the layer
+   * @return the compression file
+   */
+  Path getCompressionFile(Path layerDirectory) {
+    return layerDirectory.resolve(COMPRESSION_FILE_NAME);
+  }
+
+  /**
+   * Finds the layer file of the local base image layer with the given diff ID.
+   *
+   * @param diffId the diff ID of the layer
+   * @return the layer file
+   * @throws CacheCorruptedException if the layer directory does not hold exactly one layer file
+   * @throws IOException if an I/O exception occurs
+   */
+  Path getLocalLayerFile(DescriptorDigest diffId) throws IOException, CacheCorruptedException {
+    Path layerDirectory = getLocalDirectory().resolve(diffId.getHash());
+    try (Stream<Path> files = Files.list(layerDirectory)) {
+      List<Path> layerFiles =
+          files.filter(CacheStorageFiles::isLayerFile).collect(Collectors.toList());
+      if (layerFiles.size() != 1) {
+        throw new CacheCorruptedException(
+            cacheDirectory,
+            "No or multiple layer files found for layer hash "
+                + diffId.getHash()
+                + " in directory: "
+                + layerDirectory);
+      }
+      return layerFiles.get(0);
+    }
+  }
+
+  /**
+   * Reads the compression recorded for the layer in {@code layerDirectory}.
+   *
+   * @param layerDirectory the directory of the layer
+   * @return the recorded compression, or {@link Optional#empty()} if the compression file is
+   *     missing or blank
+   * @throws IOException if an I/O exception occurs
+   */
+  Optional<LayerCompression> readCompression(Path layerDirectory) throws IOException {
+    String name;
+    try {
+      name =
+          new String(Files.readAllBytes(getCompressionFile(layerDirectory)), StandardCharsets.UTF_8)
+              .trim();
+    } catch (NoSuchFileException ex) {
+      return Optional.empty();
+    }
+    return name.isEmpty() ? Optional.empty() : Optional.of(LayerCompression.of(name));
   }
 
   /**

@@ -767,16 +767,62 @@ Note that although the ASM library is the common cause of this error coming from
 
 ### I am seeing `NoClassDefFoundError: com/github/luben/zstd/ZstdOutputStream` when building.
 
-Jib supports base image layers with media-type `application/vnd.oci.image.layer.v1.tar+zstd`, i.e. compressed with zstd algorithm instead of gzip.
+Jib reuses base image layers from a registry as they are, whatever their compression. It does not need `zstd-jni` to read layers with media type `application/vnd.oci.image.layer.v1.tar+zstd`.
 
-However, the dependency to zstd is optional, so pulling such layers will result in:
+Building zstd layers does need it. The layer compression is set with:
+
+* `jib.container.layerCompression` (Gradle)
+* `<container><layerCompression>` (Maven)
+* `--layer-compression`, or `layerCompression` in the build file (CLI)
+* `JibContainerBuilder.setLayerCompression()` (Jib Core)
+
+With `zstd` and without `zstd-jni` the build stops with:
+
+```
+Layer compression 'zstd' requires com.github.luben:zstd-jni on the classpath
+```
+
+Add `com.github.luben:zstd-jni:1.5.5-5` to the build script classpath for the Gradle plugin, to the plugin's `<dependencies>` for the Maven plugin, or to your application's dependencies when you use Jib Core. The Jib CLI already bundles it.
+
+`build.gradle`
+```groovy
+buildscript {
+  repositories {
+    mavenCentral()
+  }
+  dependencies {
+    classpath 'com.github.luben:zstd-jni:1.5.5-5'
+  }
+}
+```
+
+`pom.xml`
+```xml
+<plugin>
+  <groupId>com.google.cloud.tools</groupId>
+  <artifactId>jib-maven-plugin</artifactId>
+  <dependencies>
+    <dependency>
+      <groupId>com.github.luben</groupId>
+      <artifactId>zstd-jni</artifactId>
+      <version>1.5.5-5</version>
+    </dependency>
+  </dependencies>
+</plugin>
+```
+
+Older Jib versions failed on base images with zstd layers instead:
 
 ```
 java.lang.NoClassDefFoundError: com/github/luben/zstd/ZstdOutputStream
 at org.apache.commons.compress.compressors.zstandard.ZstdCompressorOutputStream.<init>
 ```
 
-This can be solved by adding a dependency to artifact `com.github.luben:zstd-jni:1.5.2-3` to the plugin.
+Uncompressed layers of a Docker daemon or tar base image are compressed once, when Jib first caches them, and keep that compression. To apply a new layer compression to them, clear the base image layers cache: delete it, or point it at an empty directory with:
+
+* `-Djib.baseImageCache` (Gradle and Maven)
+* `--base-image-cache` (CLI)
+* `Containerizer.setBaseImageLayersCache()` (Jib Core)
 
 ## Launch problems
 

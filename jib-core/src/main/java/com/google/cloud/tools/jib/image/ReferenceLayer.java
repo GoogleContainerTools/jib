@@ -32,15 +32,20 @@ public class ReferenceLayer implements Layer {
   /** The digest of the uncompressed layer content. */
   private final DescriptorDigest diffId;
 
+  /** The media type of the layer in the image manifest. */
+  private final String mediaType;
+
   /**
-   * Instantiate with a {@link BlobDescriptor} and diff ID.
+   * Instantiate with a {@link BlobDescriptor}, diff ID and media type.
    *
    * @param blobDescriptor the blob descriptor
    * @param diffId the diff ID
+   * @param mediaType the media type of the layer in the image manifest
    */
-  public ReferenceLayer(BlobDescriptor blobDescriptor, DescriptorDigest diffId) {
+  public ReferenceLayer(BlobDescriptor blobDescriptor, DescriptorDigest diffId, String mediaType) {
     this.blobDescriptor = blobDescriptor;
     this.diffId = diffId;
+    this.mediaType = mediaType;
   }
 
   @Override
@@ -56,5 +61,15 @@ public class ReferenceLayer implements Layer {
   @Override
   public DescriptorDigest getDiffId() {
     return diffId;
+  }
+
+  /**
+   * Gets the media type of the layer in the image manifest.
+   *
+   * @return the media type
+   */
+  @Override
+  public String getMediaType() {
+    return mediaType;
   }
 }

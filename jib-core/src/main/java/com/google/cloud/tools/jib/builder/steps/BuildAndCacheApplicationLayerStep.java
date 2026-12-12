@@ -99,13 +99,15 @@ class BuildAndCacheApplicationLayerStep implements Callable<PreparedLayer> {
 
       ImmutableList<FileEntry> layerEntries = ImmutableList.copyOf(layerConfiguration.getEntries());
       // Don't build the layer if it exists already.
-      Optional<CachedLayer> optionalCachedLayer = cache.retrieve(layerEntries);
+      Optional<CachedLayer> optionalCachedLayer =
+          cache.retrieve(layerEntries, buildContext.getLayerCompression());
       if (optionalCachedLayer.isPresent()) {
         return new PreparedLayer.Builder(optionalCachedLayer.get()).setName(layerName).build();
       }
 
       Blob layerBlob = new ReproducibleLayerBuilder(layerEntries).build();
-      CachedLayer cachedLayer = cache.writeUncompressedLayer(layerBlob, layerEntries);
+      CachedLayer cachedLayer =
+          cache.writeUncompressedLayer(layerBlob, layerEntries, buildContext.getLayerCompression());
 
       eventHandlers.dispatch(LogEvent.debug(description + " built " + cachedLayer.getDigest()));
 

@@ -223,6 +223,36 @@ public class JibContainerBuilderTest {
   }
 
   @Test
+  public void testToBuildContext_layerCompression()
+      throws InvalidImageReferenceException, CacheDirectoryCreationException {
+    Assert.assertEquals(
+        LayerCompression.GZIP,
+        Jib.fromScratch()
+            .toBuildContext(Containerizer.to(RegistryImage.named("target/image")))
+            .getLayerCompression());
+    Assert.assertEquals(
+        LayerCompression.NONE,
+        Jib.fromScratch()
+            .setLayerCompression(LayerCompression.NONE)
+            .toBuildContext(Containerizer.to(RegistryImage.named("target/image")))
+            .getLayerCompression());
+  }
+
+  @Test
+  public void testApplyContainerBuildPlan_keepsLayerCompression()
+      throws InvalidImageReferenceException, CacheDirectoryCreationException {
+    JibContainerBuilder builder = Jib.fromScratch().setLayerCompression(LayerCompression.NONE);
+
+    builder.applyContainerBuildPlan(builder.toContainerBuildPlan());
+
+    Assert.assertEquals(
+        LayerCompression.NONE,
+        builder
+            .toBuildContext(Containerizer.to(RegistryImage.named("target/image")))
+            .getLayerCompression());
+  }
+
+  @Test
   public void testToContainerBuildPlan_default() throws InvalidImageReferenceException {
     ImageConfiguration imageConfiguration =
         ImageConfiguration.builder(ImageReference.parse("base/image")).build();
