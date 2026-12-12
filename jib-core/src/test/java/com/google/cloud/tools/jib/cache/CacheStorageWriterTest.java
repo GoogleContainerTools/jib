@@ -61,6 +61,8 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 
 /** Tests for {@link CacheStorageWriter}. */
 public class CacheStorageWriterTest {
@@ -163,6 +165,20 @@ public class CacheStorageWriterTest {
     Path selectorFile = cacheStorageFiles.getSelectorFile(selector);
     Assert.assertTrue(Files.exists(selectorFile));
     Assert.assertEquals(layerDigest.getHash(), Blobs.writeToString(Blobs.from(selectorFile)));
+  }
+
+  @Test
+  public void testWriteUncompressed_closesCompressorOnFailure() throws IOException {
+    Blob layer = Mockito.mock(Blob.class);
+    IOException failure = new IOException("layer write failed");
+    Mockito.when(layer.writeTo(Mockito.any())).thenThrow(failure);
+
+    IOException thrown =
+        assertThrows(IOException.class, () -> cacheStorageWriter.writeUncompressed(layer, null));
+    assertThat(thrown).isSameInstanceAs(failure);
+    ArgumentCaptor<OutputStream> compressor = ArgumentCaptor.forClass(OutputStream.class);
+    Mockito.verify(layer).writeTo(compressor.capture());
+    assertThrows(IOException.class, () -> compressor.getValue().write(1));
   }
 
   @Test

@@ -18,6 +18,8 @@ package com.google.cloud.tools.jib.image;
 
 import static com.google.common.truth.Truth.assertThat;
 
+import com.github.luben.zstd.Zstd;
+import com.github.luben.zstd.ZstdOutputStream;
 import com.google.cloud.tools.jib.api.buildplan.AbsoluteUnixPath;
 import com.google.cloud.tools.jib.api.buildplan.FileEntriesLayer;
 import com.google.cloud.tools.jib.api.buildplan.FileEntry;
@@ -28,6 +30,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.io.ByteStreams;
 import com.google.common.io.Resources;
 import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.URISyntaxException;
@@ -40,6 +43,7 @@ import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+import org.apache.commons.compress.archivers.tar.TarConstants;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -93,6 +97,18 @@ public class ReproducibleLayerBuilderTest {
   }
 
   @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
+
+  @Test
+  public void testWriteTo_leavesZstdStreamOpen() throws IOException {
+    Blob layer = new ReproducibleLayerBuilder(ImmutableList.of()).build();
+    ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+    try (ZstdOutputStream out = new ZstdOutputStream(compressed)) {
+      layer.writeTo(out);
+    }
+
+    byte[] emptyTar = new byte[2 * TarConstants.DEFAULT_RCDSIZE];
+    assertThat(Zstd.decompress(compressed.toByteArray(), emptyTar.length)).isEqualTo(emptyTar);
+  }
 
   @Test
   public void testBuild() throws URISyntaxException, IOException {
