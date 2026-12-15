@@ -7,23 +7,25 @@ on:
         required: true
         default: (for example, 0.1.0)
 
-permissions:
-  contents: write
-  issues: write
+permissions: {}
 
 jobs:
   release:
     name: Release Jib CLI
     runs-on: ubuntu-latest
-    outputs:
-      hashes: ${{ steps.hash.outputs.hashes }}
-      upload_url: ${{ steps.create-release.outputs.upload_url }}
+    permissions:
+      contents: write
+      issues: write
+      id-token: write
+      attestations: write
     steps:
       - name: Check out code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 8
-        uses: actions/setup-java@v3
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '8'
           distribution: 'temurin'
@@ -41,79 +43,83 @@ jobs:
 
       - name: Run Gradle release
         run: |
-          git checkout -b cli-release-v${GITHUB_EVENT_INPUTS_RELEASE_VERSION}
-          git config user.email ${GITHUB_ACTOR}@users.noreply.github.com
-          git config user.name ${GITHUB_ACTOR}
+          set -euo pipefail
+          # Scope git push credentials strictly to this step for net.researchgate.release.
+          auth_b64="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
+          echo "::add-mask::${auth_b64}"
+          git config --local http.https://github.com/.extraheader "AUTHORIZATION: basic ${auth_b64}"
+          trap 'git config --local --unset-all http.https://github.com/.extraheader || true' EXIT
+
+          git checkout -b "cli-release-v${GITHUB_EVENT_INPUTS_RELEASE_VERSION}"
+          git config user.email "${GITHUB_ACTOR}@users.noreply.github.com"
+          git config user.name "${GITHUB_ACTOR}"
           # This creates the tag (e.g., "v0.1.0-cli") and pushes the updated
           # branch (e.g., "cli-release-v0.1.0") and the new tag.
           ./gradlew jib-cli:release \
             -Prelease.useAutomaticVersion=true \
-            -Prelease.releaseVersion=${GITHUB_EVENT_INPUTS_RELEASE_VERSION}
+            -Prelease.releaseVersion="${GITHUB_EVENT_INPUTS_RELEASE_VERSION}"
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_EVENT_INPUTS_RELEASE_VERSION: ${{ github.event.inputs.release_version }}
 
       - name: Build Jib CLI release binaries
         run: |
-          git checkout v${GITHUB_EVENT_INPUTS_RELEASE_VERSION}-cli
-          ./gradlew jib-cli:instDist --stacktrace
+          set -euo pipefail
+          git checkout "v${GITHUB_EVENT_INPUTS_RELEASE_VERSION}-cli"
+          ./gradlew jib-cli:distZip --stacktrace
 
           cd jib-cli/build/distributions
-          mv jib-${GITHUB_EVENT_INPUTS_RELEASE_VERSION}.zip jib-jre-${GITHUB_EVENT_INPUTS_RELEASE_VERSION}.zip
-          sha256sum jib-jre-${GITHUB_EVENT_INPUTS_RELEASE_VERSION}.zip > zip.sha256
+          mv "jib-${GITHUB_EVENT_INPUTS_RELEASE_VERSION}.zip" "jib-jre-${GITHUB_EVENT_INPUTS_RELEASE_VERSION}.zip"
+          sha256sum "jib-jre-${GITHUB_EVENT_INPUTS_RELEASE_VERSION}.zip" > "jib-jre-${GITHUB_EVENT_INPUTS_RELEASE_VERSION}.zip.sha256"
         env:
           GITHUB_EVENT_INPUTS_RELEASE_VERSION: ${{ github.event.inputs.release_version }}
 
-      - name: Generate SLSA subject for Jib CLI release binaries
-        id: hash
-        working-directory: jib-cli/build/distributions
-        run: echo "hashes=$(cat zip.sha256 | base64 -w0)" >> $GITHUB_OUTPUT
+      - name: Generate build provenance attestation
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ./jib-cli/build/distributions/jib-jre-${{ github.event.inputs.release_version }}.zip
 
       - name: Create pull request
-        uses: repo-sync/pull-request@v2.12.1
         id: create-pr
-        with:
-          github_token: ${{ secrets.CLOUD_JAVA_BOT_GITHUB_TOKEN }}
-          source_branch: cli-release-v${{ github.event.inputs.release_version }}
-          pr_title: "CLI release v${{ github.event.inputs.release_version }}"
-          pr_body: "To be merged after the release is complete."
-          pr_label: "PR: Merge After Release"
+        env:
+          GH_TOKEN: ${{ secrets.CLOUD_JAVA_BOT_GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          GITHUB_EVENT_INPUTS_RELEASE_VERSION: ${{ github.event.inputs.release_version }}
+        run: |
+          set -euo pipefail
+          pr_url="$(gh pr create \
+            --base master \
+            --head "cli-release-v${GITHUB_EVENT_INPUTS_RELEASE_VERSION}" \
+            --title "CLI release v${GITHUB_EVENT_INPUTS_RELEASE_VERSION}" \
+            --body "To be merged after the release is complete." \
+            --label "PR: Merge After Release")"
+          echo "pr_url=${pr_url}" >> "${GITHUB_OUTPUT}"
 
       - name: Draft GitHub release
-        uses: actions/create-release@v1.1.4
         id: create-release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: v${{ github.event.inputs.release_version }}-cli
-          release_name: jib-cli v${{ github.event.inputs.release_version }}
-          draft: true
-          body: |
-            ### Major Changes
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          GITHUB_EVENT_INPUTS_RELEASE_VERSION: ${{ github.event.inputs.release_version }}
+        run: |
+          set -euo pipefail
+          notes_file="${RUNNER_TEMP}/release-notes.md"
+          cat > "${notes_file}" <<'EOF'
+          ### Major Changes
 
-            See [CHANGELOG.md](https://github.com/GoogleContainerTools/jib/blob/master/jib-cli/CHANGELOG.md) for more details.
-
-      - name: Upload Jib CLI
-        uses: actions/upload-release-asset@v1.0.2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create-release.outputs.upload_url }}
-          asset_path: ./jib-cli/build/distributions/jib-jre-${{ github.event.inputs.release_version }}.zip
-          asset_name: jib-jre-${{ github.event.inputs.release_version }}.zip
-          asset_content_type: application/zip
-
-      - name: Upload Jib CLI checksum
-        uses: actions/upload-release-asset@v1.0.2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create-release.outputs.upload_url }}
-          asset_path: ./jib-cli/build/distributions/zip.sha256
-          asset_name: jib-jre-${{ github.event.inputs.release_version }}.zip.sha256
-          asset_content_type: text/plain
+          See [CHANGELOG.md](https://github.com/GoogleContainerTools/jib/blob/master/jib-cli/CHANGELOG.md) for more details.
+          EOF
+          release_url="$(gh release create "v${GITHUB_EVENT_INPUTS_RELEASE_VERSION}-cli" \
+            --draft \
+            --verify-tag \
+            --title "jib-cli v${GITHUB_EVENT_INPUTS_RELEASE_VERSION}" \
+            --notes-file "${notes_file}" \
+            "./jib-cli/build/distributions/jib-jre-${GITHUB_EVENT_INPUTS_RELEASE_VERSION}.zip" \
+            "./jib-cli/build/distributions/jib-jre-${GITHUB_EVENT_INPUTS_RELEASE_VERSION}.zip.sha256")"
+          echo "html_url=${release_url}" >> "${GITHUB_OUTPUT}"
 
       - name: Create Jib CLI release checklist issue
-        uses: JasonEtco/create-an-issue@v2.9.2
+        uses: JasonEtco/create-an-issue@1b14a70e4d8dc185e5cc76d3bec9eab20257b2c5 # v2.9.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_NAME: v${{ github.event.inputs.release_version }}-cli
@@ -121,36 +127,6 @@ jobs:
           README_URL: https://github.com/GoogleContainerTools/jib/blob/master/jib-cli/README.md
           GCS_UPDATE_SCRIPT: "`./jib-cli/scripts/update_gcs_latest.sh ${{ github.event.inputs.release_version }}`"
           RELEASE_DRAFT: ${{ steps.create-release.outputs.html_url }}
-          RELEASE_PR: ${{steps.create-pr.outputs.pr_url}}
+          RELEASE_PR: ${{ steps.create-pr.outputs.pr_url }}
         with:
           filename: .github/RELEASE_TEMPLATES/cli_release_checklist.md
-
-  provenance:
-    needs: [release]
-    permissions:
-      actions: read # To read the workflow path.
-      id-token: write # To sign the provenance.
-      contents: write # To add assets to a release.
-    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v1.10.0
-    with:
-      base64-subjects: "${{ needs.release.outputs.hashes }}"
-
-  upload:
-    needs: [release, provenance]
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download attestation
-        uses: actions/download-artifact@v3
-        with:
-          name: "${{ needs.provenance.outputs.attestation-name }}"
-
-      - uses: actions/upload-release-asset@v1.0.2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ needs.release.outputs.upload_url }}
-          asset_path: "${{ needs.provenance.outputs.attestation-name }}"
-          asset_name: "${{ needs.provenance.outputs.attestation-name }}"
-          asset_content_type: application/json
