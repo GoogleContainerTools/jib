@@ -4,7 +4,7 @@
 
 [![Chocolatey](https://img.shields.io/chocolatey/v/jib.svg)](https://chocolatey.org/packages/jib)
 [![Chocolatey](https://img.shields.io/chocolatey/dt/jib.svg)](https://chocolatey.org/packages/jib)
-[![SLSA 3](https://slsa.dev/images/gh-badge-level3.svg)](https://slsa.dev)
+[![SLSA 2](https://slsa.dev/images/gh-badge-level2.svg)](https://slsa.dev)
 
 `jib` is a general-purpose command-line utility for building Docker or [OCI](https://github.com/opencontainers/image-spec) container images from file system content as well as JAR files. Jib CLI builds containers [fast and reproducibly without Docker](https://github.com/GoogleContainerTools/jib#goals) like [other Jib tools](https://github.com/GoogleContainerTools/jib#what-is-jib).
 
@@ -61,13 +61,13 @@ Find the [latest jib-cli 0.13.0 release](https://github.com/GoogleContainerTools
 
 Unzip the zip file. The zip file contains the `jib` (`jib.bat` for Windows) script at `jib/bin/`. Optionally, add the binary directory to your `$PATH` so that you can call `jib` from anywhere.
 
-We generate [SLSA3 signatures](https://slsa.dev/) using the OpenSSF's [slsa-framework/slsa-github-generator](https://github.com/slsa-framework/slsa-github-generator) during the release process. To verify a release binary:
-1. Install the verification tool from [slsa-framework/slsa-verifier#installation](https://github.com/slsa-framework/slsa-verifier#installation).
-2. Download the signature file `jib-jre-<version>.zip.intoto.jsonl` from the [GitHub releases page](https://github.com/GoogleContainerTools/jib/releases/latest).
-3. Run the verifier:
+Starting with 0.14.0, we generate [SLSA](https://slsa.dev/) build provenance using [GitHub artifact attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations) during the release process. To verify a release binary with the [GitHub CLI](https://cli.github.com/):
 ```shell
-slsa-verifier -artifact-path jib-jre-<version>.zip -provenance jib-jre-<version>.zip.intoto.jsonl -source github.com/GoogleContainerTools/jib -branch master -workflow-input release_version=<version>
+gh attestation verify jib-jre-<version>.zip \
+  --repo GoogleContainerTools/jib \
+  --signer-workflow GoogleContainerTools/jib/.github/workflows/jib-cli-release.yml
 ```
+(Releases 0.11.0 through 0.13.0 instead include a standalone `jib-jre-<version>.zip.intoto.jsonl` provenance asset generated with the archived [slsa-framework/slsa-github-generator](https://github.com/slsa-framework/slsa-github-generator).)
 
 ### Windows: Install with `choco`
 
