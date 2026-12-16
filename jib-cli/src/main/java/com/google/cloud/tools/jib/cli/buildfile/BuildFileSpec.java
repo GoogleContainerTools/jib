@@ -18,6 +18,7 @@ package com.google.cloud.tools.jib.cli.buildfile;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.api.Ports;
 import com.google.cloud.tools.jib.api.buildplan.AbsoluteUnixPath;
 import com.google.cloud.tools.jib.api.buildplan.ImageFormat;
@@ -45,6 +46,7 @@ import javax.annotation.Nullable;
  * from: see }{@link BaseImageSpec}{@code
  * creationTime: 100
  * format: docker
+ * layerCompression: gzip
  * environment:
  *   env_key: env_value
  * labels:
@@ -69,6 +71,7 @@ public class BuildFileSpec {
   @Nullable private final BaseImageSpec from;
   @Nullable private final Instant creationTime;
   @Nullable private final ImageFormat format;
+  @Nullable private final LayerCompression layerCompression;
   private final Map<String, String> environment;
   private final Map<String, String> labels;
   private final Set<AbsoluteUnixPath> volumes;
@@ -96,6 +99,7 @@ public class BuildFileSpec {
    * @param from a {@link BaseImageSpec} for specifying the base image
    * @param creationTime in milliseconds since epoch or ISO 8601 datetime
    * @param format of the container, valid values in {@link ImageFormat}
+   * @param layerCompression of the layers Jib builds: {@code gzip}, {@code zstd} or {@code none}
    * @param environment to write into container
    * @param labels to write into container metadata
    * @param volumes directories on container that may hold external volumes
@@ -113,6 +117,7 @@ public class BuildFileSpec {
       @JsonProperty("from") BaseImageSpec from,
       @JsonProperty("creationTime") String creationTime,
       @JsonProperty("format") String format,
+      @JsonProperty("layerCompression") String layerCompression,
       @JsonProperty("environment") Map<String, String> environment,
       @JsonProperty("labels") Map<String, String> labels,
       @JsonProperty("volumes") Set<String> volumes,
@@ -128,6 +133,7 @@ public class BuildFileSpec {
 
     Validator.checkNullOrNotEmpty(creationTime, "creationTime");
     Validator.checkNullOrNotEmpty(format, "format");
+    Validator.checkNullOrNotEmpty(layerCompression, "layerCompression");
     Validator.checkNullOrNonNullNonEmptyEntries(environment, "environment");
     Validator.checkNullOrNonNullNonEmptyEntries(labels, "labels");
     Validator.checkNullOrNonNullNonEmptyEntries(volumes, "volumes");
@@ -145,6 +151,8 @@ public class BuildFileSpec {
     this.creationTime =
         (creationTime == null) ? null : Instants.fromMillisOrIso8601(creationTime, "creationTime");
     this.format = (format == null) ? null : ImageFormat.valueOf(format);
+    this.layerCompression =
+        (layerCompression == null) ? null : LayerCompression.of(layerCompression);
     this.environment = (environment == null) ? ImmutableMap.of() : environment;
     this.labels = (labels == null) ? ImmutableMap.of() : labels;
     this.volumes =
@@ -178,6 +186,10 @@ public class BuildFileSpec {
 
   public Optional<ImageFormat> getFormat() {
     return Optional.ofNullable(format);
+  }
+
+  public Optional<LayerCompression> getLayerCompression() {
+    return Optional.ofNullable(layerCompression);
   }
 
   public Map<String, String> getEnvironment() {

@@ -92,4 +92,9 @@ class PreparedLayer implements Layer {
   public DescriptorDigest getDiffId() {
     return layer.getDiffId();
   }
+
+  @Override
+  public String getMediaType() {
+    return layer.getMediaType();
+  }
 }

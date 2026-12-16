@@ -63,9 +63,6 @@ public class OciManifestTemplate implements BuildableManifestTemplate {
   private static final String CONTAINER_CONFIGURATION_MEDIA_TYPE =
       "application/vnd.oci.image.config.v1+json";
 
-  /** The OCI layer media type. */
-  private static final String LAYER_MEDIA_TYPE = "application/vnd.oci.image.layer.v1.tar+gzip";
-
   private final int schemaVersion = 2;
 
   @SuppressWarnings("unused")
@@ -104,7 +101,7 @@ public class OciManifestTemplate implements BuildableManifestTemplate {
   }
 
   @Override
-  public void addLayer(long size, DescriptorDigest digest) {
-    layers.add(new ContentDescriptorTemplate(LAYER_MEDIA_TYPE, size, digest));
+  public void addLayer(long size, DescriptorDigest digest, String mediaType) {
+    layers.add(new ContentDescriptorTemplate(mediaType, size, digest));
   }
 }

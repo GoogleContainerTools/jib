@@ -17,6 +17,7 @@
 package com.google.cloud.tools.jib.builder.steps;
 
 import com.google.cloud.tools.jib.api.CacheDirectoryCreationException;
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.api.buildplan.AbsoluteUnixPath;
 import com.google.cloud.tools.jib.api.buildplan.FileEntriesLayer;
 import com.google.cloud.tools.jib.api.buildplan.FileEntry;
@@ -28,11 +29,14 @@ import com.google.cloud.tools.jib.cache.CacheCorruptedException;
 import com.google.cloud.tools.jib.cache.CachedLayer;
 import com.google.cloud.tools.jib.configuration.BuildContext;
 import com.google.cloud.tools.jib.event.EventHandlers;
+import com.google.cloud.tools.jib.hash.Digests;
 import com.google.cloud.tools.jib.image.Layer;
 import com.google.cloud.tools.jib.image.LayerPropertyNotFoundException;
 import com.google.common.collect.ImmutableList;
 import com.google.common.io.Resources;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -40,6 +44,7 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
+import org.apache.commons.compress.compressors.zstandard.ZstdCompressorInputStream;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Rule;
@@ -123,6 +128,7 @@ public class BuildAndCacheApplicationLayerStepTest {
 
     Mockito.when(mockBuildContext.getEventHandlers()).thenReturn(EventHandlers.NONE);
     Mockito.when(mockBuildContext.getApplicationLayersCache()).thenReturn(cache);
+    Mockito.when(mockBuildContext.getLayerCompression()).thenReturn(LayerCompression.GZIP);
   }
 
   private List<Layer> buildFakeLayersToCache()
@@ -170,15 +176,23 @@ public class BuildAndCacheApplicationLayerStepTest {
         ImmutableList.copyOf(fakeLayerConfigurations.get(4).getEntries());
 
     CachedLayer dependenciesCachedLayer =
-        cache.retrieve(dependenciesLayerEntries).orElseThrow(AssertionError::new);
+        cache
+            .retrieve(dependenciesLayerEntries, LayerCompression.GZIP)
+            .orElseThrow(AssertionError::new);
     CachedLayer snapshotDependenciesCachedLayer =
-        cache.retrieve(snapshotDependenciesLayerEntries).orElseThrow(AssertionError::new);
+        cache
+            .retrieve(snapshotDependenciesLayerEntries, LayerCompression.GZIP)
+            .orElseThrow(AssertionError::new);
     CachedLayer resourcesCachedLayer =
-        cache.retrieve(resourcesLayerEntries).orElseThrow(AssertionError::new);
+        cache
+            .retrieve(resourcesLayerEntries, LayerCompression.GZIP)
+            .orElseThrow(AssertionError::new);
     CachedLayer classesCachedLayer =
-        cache.retrieve(classesLayerEntries).orElseThrow(AssertionError::new);
+        cache.retrieve(classesLayerEntries, LayerCompression.GZIP).orElseThrow(AssertionError::new);
     CachedLayer extraFilesCachedLayer =
-        cache.retrieve(extraFilesLayerEntries).orElseThrow(AssertionError::new);
+        cache
+            .retrieve(extraFilesLayerEntries, LayerCompression.GZIP)
+            .orElseThrow(AssertionError::new);
 
     // Verifies that the cached layers are up-to-date.
     Assert.assertEquals(
@@ -226,11 +240,15 @@ public class BuildAndCacheApplicationLayerStepTest {
         ImmutableList.copyOf(fakeLayerConfigurations.get(3).getEntries());
 
     CachedLayer dependenciesCachedLayer =
-        cache.retrieve(dependenciesLayerEntries).orElseThrow(AssertionError::new);
+        cache
+            .retrieve(dependenciesLayerEntries, LayerCompression.GZIP)
+            .orElseThrow(AssertionError::new);
     CachedLayer resourcesCachedLayer =
-        cache.retrieve(resourcesLayerEntries).orElseThrow(AssertionError::new);
+        cache
+            .retrieve(resourcesLayerEntries, LayerCompression.GZIP)
+            .orElseThrow(AssertionError::new);
     CachedLayer classesCachedLayer =
-        cache.retrieve(classesLayerEntries).orElseThrow(AssertionError::new);
+        cache.retrieve(classesLayerEntries, LayerCompression.GZIP).orElseThrow(AssertionError::new);
 
     // Verifies that the cached layers are up-to-date.
     Assert.assertEquals(
@@ -245,5 +263,52 @@ public class BuildAndCacheApplicationLayerStepTest {
     assertBlobsEqual(applicationLayers.get(0).getBlob(), dependenciesCachedLayer.getBlob());
     assertBlobsEqual(applicationLayers.get(1).getBlob(), resourcesCachedLayer.getBlob());
     assertBlobsEqual(applicationLayers.get(2).getBlob(), classesCachedLayer.getBlob());
+  }
+
+  @Test
+  public void testRun_configuredCompression() throws IOException, CacheCorruptedException {
+    Mockito.when(mockBuildContext.getLayerCompression()).thenReturn(LayerCompression.ZSTD);
+    Mockito.when(mockBuildContext.getLayerConfigurations())
+        .thenReturn(
+            ImmutableList.of(fakeDependenciesLayerConfiguration, fakeClassesLayerConfiguration));
+
+    List<Layer> applicationLayers = buildFakeLayersToCache();
+
+    Assert.assertEquals(2, applicationLayers.size());
+    for (Layer layer : applicationLayers) {
+      Assert.assertEquals("application/vnd.oci.image.layer.v1.tar+zstd", layer.getMediaType());
+      try (InputStream decompressed =
+          new ZstdCompressorInputStream(
+              new ByteArrayInputStream(Blobs.writeToByteArray(layer.getBlob())))) {
+        Assert.assertEquals(layer.getDiffId(), Digests.computeDigest(decompressed).getDigest());
+      }
+    }
+  }
+
+  @Test
+  public void testRun_changedCompressionRebuildsLayers()
+      throws IOException, CacheCorruptedException {
+    Mockito.when(mockBuildContext.getLayerConfigurations())
+        .thenReturn(
+            ImmutableList.of(fakeDependenciesLayerConfiguration, fakeClassesLayerConfiguration));
+
+    List<Layer> gzipLayers = buildFakeLayersToCache();
+
+    Mockito.when(mockBuildContext.getLayerCompression()).thenReturn(LayerCompression.NONE);
+    List<Layer> uncompressedLayers = buildFakeLayersToCache();
+    Assert.assertEquals(2, uncompressedLayers.size());
+    for (Layer layer : uncompressedLayers) {
+      Assert.assertEquals("application/vnd.oci.image.layer.v1.tar", layer.getMediaType());
+      Assert.assertEquals(layer.getDiffId(), layer.getBlobDescriptor().getDigest());
+    }
+
+    Mockito.when(mockBuildContext.getLayerCompression()).thenReturn(LayerCompression.GZIP);
+    List<Layer> rebuiltLayers = buildFakeLayersToCache();
+    Assert.assertEquals(2, rebuiltLayers.size());
+    for (int index = 0; index < rebuiltLayers.size(); index++) {
+      Assert.assertEquals(
+          gzipLayers.get(index).getBlobDescriptor().getDigest(),
+          rebuiltLayers.get(index).getBlobDescriptor().getDigest());
+    }
   }
 }

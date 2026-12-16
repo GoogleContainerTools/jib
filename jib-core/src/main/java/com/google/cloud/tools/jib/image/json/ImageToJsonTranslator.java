@@ -23,6 +23,7 @@ import com.google.cloud.tools.jib.blob.BlobDescriptor;
 import com.google.cloud.tools.jib.configuration.DockerHealthCheck;
 import com.google.cloud.tools.jib.image.Image;
 import com.google.cloud.tools.jib.image.Layer;
+import com.google.cloud.tools.jib.image.LayerMediaTypes;
 import com.google.cloud.tools.jib.json.JsonTemplate;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
@@ -202,7 +203,9 @@ public class ImageToJsonTranslator {
       // Adds the layers.
       for (Layer layer : image.getLayers()) {
         template.addLayer(
-            layer.getBlobDescriptor().getSize(), layer.getBlobDescriptor().getDigest());
+            layer.getBlobDescriptor().getSize(),
+            layer.getBlobDescriptor().getDigest(),
+            LayerMediaTypes.forFormat(layer.getMediaType(), manifestTemplateClass));
       }
 
       return template;

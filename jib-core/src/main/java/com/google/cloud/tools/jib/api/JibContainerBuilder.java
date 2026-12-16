@@ -490,6 +490,21 @@ public class JibContainerBuilder {
   }
 
   /**
+   * Sets the compression of the layers Jib builds. The default is {@link LayerCompression#GZIP}.
+   * {@link LayerCompression#ZSTD} needs {@code com.github.luben:zstd-jni} on the classpath. Use
+   * {@link LayerCompression#NONE} for uncompressed layers. Base image layers from a registry keep
+   * their own compression. Uncompressed layers of a Docker daemon or tar base image get this
+   * compression when they are first cached and keep it afterwards.
+   *
+   * @param layerCompression the {@link LayerCompression}
+   * @return this
+   */
+  public JibContainerBuilder setLayerCompression(LayerCompression layerCompression) {
+    buildContextBuilder.setLayerCompression(layerCompression);
+    return this;
+  }
+
+  /**
    * Sets the container image creation time. The default is {@link Instant#EPOCH}.
    *
    * @param creationTime the container image creation time

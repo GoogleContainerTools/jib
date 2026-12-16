@@ -22,9 +22,12 @@ import static org.junit.Assert.assertThrows;
 import com.google.cloud.tools.jib.api.DescriptorDigest;
 import com.google.cloud.tools.jib.api.ImageReference;
 import com.google.cloud.tools.jib.api.InvalidImageReferenceException;
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.blob.Blob;
 import com.google.cloud.tools.jib.blob.BlobDescriptor;
 import com.google.cloud.tools.jib.blob.Blobs;
+import com.google.cloud.tools.jib.filesystem.LockFile;
+import com.google.cloud.tools.jib.image.LayerMediaTypes;
 import com.google.cloud.tools.jib.image.json.BuildableManifestTemplate.ContentDescriptorTemplate;
 import com.google.cloud.tools.jib.image.json.ContainerConfigurationTemplate;
 import com.google.cloud.tools.jib.image.json.ImageMetadataTemplate;
@@ -43,6 +46,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -50,7 +54,14 @@ import java.nio.file.Paths;
 import java.security.DigestException;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.zip.GZIPOutputStream;
 import org.apache.commons.compress.compressors.CompressorException;
 import org.apache.commons.compress.compressors.CompressorStreamFactory;
@@ -110,6 +121,16 @@ public class CacheStorageWriterTest {
         Paths.get(Resources.getResource(path).toURI()), jsonClass);
   }
 
+  private static String readString(Path file) throws IOException {
+    return new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+  }
+
+  private static List<String> listFileNames(Path directory) throws IOException {
+    try (Stream<Path> files = Files.list(directory)) {
+      return files.map(file -> file.getFileName().toString()).collect(Collectors.toList());
+    }
+  }
+
   @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
 
   private CacheStorageFiles cacheStorageFiles;
@@ -127,7 +148,8 @@ public class CacheStorageWriterTest {
   public void testWriteCompressed() throws IOException {
     Blob uncompressedLayerBlob = Blobs.from("uncompressedLayerBlob");
     Blob compressedLayerBlob = compress(uncompressedLayerBlob);
-    CachedLayer cachedLayer = cacheStorageWriter.writeCompressed(compressedLayerBlob);
+    CachedLayer cachedLayer =
+        cacheStorageWriter.writeCompressed(compressedLayerBlob, LayerMediaTypes.DOCKER_GZIP, null);
 
     verifyCachedLayer(cachedLayer, uncompressedLayerBlob, compressedLayerBlob);
   }
@@ -137,7 +159,8 @@ public class CacheStorageWriterTest {
     Blob uncompressedLayerBlob = Blobs.from("uncompressedLayerBlob");
     Blob compressedLayerBlob = compress(uncompressedLayerBlob, CompressorStreamFactory.ZSTANDARD);
 
-    CachedLayer cachedLayer = cacheStorageWriter.writeCompressed(compressedLayerBlob);
+    CachedLayer cachedLayer =
+        cacheStorageWriter.writeCompressed(compressedLayerBlob, LayerMediaTypes.OCI_ZSTD, null);
 
     verifyCachedLayer(cachedLayer, uncompressedLayerBlob, compressedLayerBlob);
   }
@@ -146,7 +169,93 @@ public class CacheStorageWriterTest {
   public void testWriteCompressWhenUncompressed() throws IOException {
     Blob uncompressedLayerBlob = Blobs.from("uncompressedLayerBlob");
     // The detection of compression algorithm will fail
-    cacheStorageWriter.writeCompressed(uncompressedLayerBlob);
+    cacheStorageWriter.writeCompressed(uncompressedLayerBlob, LayerMediaTypes.DOCKER_GZIP, null);
+  }
+
+  @Test
+  public void testWriteCompressed_uncompressedUsesConfigDiffId() throws IOException {
+    Blob uncompressedLayerBlob = Blobs.from("uncompressedLayerBlob");
+    DescriptorDigest configDiffId = getDigest(uncompressedLayerBlob).getDigest();
+
+    CachedLayer cachedLayer =
+        cacheStorageWriter.writeCompressed(
+            uncompressedLayerBlob, LayerMediaTypes.OCI_TAR, configDiffId);
+
+    Assert.assertEquals(configDiffId, cachedLayer.getDiffId());
+    Assert.assertEquals(configDiffId, cachedLayer.getDigest());
+    Assert.assertEquals("application/vnd.oci.image.layer.v1.tar", cachedLayer.getMediaType());
+  }
+
+  @Test
+  public void testWriteCompressed_zstdWithoutDecoderUsesConfigDiffId() throws IOException {
+    Blob uncompressedLayerBlob = Blobs.from("uncompressedLayerBlob");
+    Blob compressedLayerBlob = compress(uncompressedLayerBlob, CompressorStreamFactory.ZSTANDARD);
+    DescriptorDigest configDiffId = getDigest(uncompressedLayerBlob).getDigest();
+
+    CachedLayer cachedLayer =
+        new CacheStorageWriter(cacheStorageFiles, () -> false)
+            .writeCompressed(compressedLayerBlob, LayerMediaTypes.OCI_ZSTD, configDiffId);
+
+    Assert.assertEquals(configDiffId, cachedLayer.getDiffId());
+    Assert.assertEquals(getDigest(compressedLayerBlob).getDigest(), cachedLayer.getDigest());
+  }
+
+  @Test
+  public void testWriteCompressed_zstdWithoutDecoderAndWithoutConfigDiffId() throws IOException {
+    Blob compressedLayerBlob =
+        compress(Blobs.from("uncompressedLayerBlob"), CompressorStreamFactory.ZSTANDARD);
+    CacheStorageWriter writerWithoutZstd = new CacheStorageWriter(cacheStorageFiles, () -> false);
+
+    IOException exception =
+        assertThrows(
+            IOException.class,
+            () ->
+                writerWithoutZstd.writeCompressed(
+                    compressedLayerBlob, LayerMediaTypes.OCI_ZSTD, null));
+
+    Assert.assertEquals(
+        "Cannot decompress the zstd-compressed layer "
+            + getDigest(compressedLayerBlob).getDigest()
+            + ": no decoder is available; com.github.luben:zstd-jni is needed to decompress it",
+        exception.getMessage());
+  }
+
+  @Test
+  public void testWriteCompressed_sniffedDiffIdWinsOverConfigDiffId() throws IOException {
+    Blob uncompressedLayerBlob = Blobs.from("uncompressedLayerBlob");
+    DescriptorDigest configDiffId = getDigest(Blobs.from("unrelated")).getDigest();
+
+    CachedLayer cachedLayer =
+        cacheStorageWriter.writeCompressed(
+            compress(uncompressedLayerBlob), LayerMediaTypes.DOCKER_GZIP, configDiffId);
+
+    Assert.assertEquals(getDigest(uncompressedLayerBlob).getDigest(), cachedLayer.getDiffId());
+  }
+
+  @Test
+  public void testWriteCompressed_zstdDeclaredAsGzipKeepsDeclaredMediaType() throws IOException {
+    Blob uncompressedLayerBlob = Blobs.from("uncompressedLayerBlob");
+
+    CachedLayer cachedLayer =
+        cacheStorageWriter.writeCompressed(
+            compress(uncompressedLayerBlob, CompressorStreamFactory.ZSTANDARD),
+            LayerMediaTypes.DOCKER_GZIP,
+            null);
+
+    Assert.assertEquals(
+        "application/vnd.docker.image.rootfs.diff.tar.gzip", cachedLayer.getMediaType());
+    Assert.assertEquals(getDigest(uncompressedLayerBlob).getDigest(), cachedLayer.getDiffId());
+  }
+
+  @Test
+  public void testWriteCompressed_unknownDeclaredTypeIsKept() throws IOException {
+    CachedLayer cachedLayer =
+        cacheStorageWriter.writeCompressed(
+            compress(Blobs.from("uncompressedLayerBlob")),
+            "application/vnd.oci.image.layer.v1.tar+foo",
+            null);
+
+    Assert.assertEquals("application/vnd.oci.image.layer.v1.tar+foo", cachedLayer.getMediaType());
   }
 
   @Test
@@ -155,7 +264,9 @@ public class CacheStorageWriterTest {
     DescriptorDigest layerDigest = getDigest(compress(uncompressedLayerBlob)).getDigest();
     DescriptorDigest selector = getDigest(Blobs.from("selector")).getDigest();
 
-    CachedLayer cachedLayer = cacheStorageWriter.writeUncompressed(uncompressedLayerBlob, selector);
+    CachedLayer cachedLayer =
+        cacheStorageWriter.writeUncompressed(
+            uncompressedLayerBlob, LayerCompression.GZIP, selector);
 
     verifyCachedLayer(cachedLayer, uncompressedLayerBlob, compress(uncompressedLayerBlob));
 
@@ -166,12 +277,13 @@ public class CacheStorageWriterTest {
   }
 
   @Test
-  public void testWriteTarLayer() throws IOException {
+  public void testWriteTarLayer() throws IOException, CacheCorruptedException {
     Blob uncompressedLayerBlob = Blobs.from("uncompressedLayerBlob");
     DescriptorDigest diffId = getDigest(uncompressedLayerBlob).getDigest();
 
     CachedLayer cachedLayer =
-        cacheStorageWriter.writeTarLayer(diffId, compress(uncompressedLayerBlob));
+        cacheStorageWriter.writeTarLayer(
+            diffId, compress(uncompressedLayerBlob), LayerCompression.GZIP);
 
     BlobDescriptor layerBlobDescriptor = getDigest(compress(uncompressedLayerBlob));
 
@@ -190,6 +302,175 @@ public class CacheStorageWriterTest {
                 .getLocalDirectory()
                 .resolve(cachedLayer.getDiffId().getHash())
                 .resolve(cachedLayer.getDigest().getHash())));
+    Assert.assertEquals(
+        "gzip",
+        readString(
+            cacheStorageFiles
+                .getLocalDirectory()
+                .resolve(diffId.getHash())
+                .resolve("compression")));
+    Assert.assertEquals("application/vnd.oci.image.layer.v1.tar+gzip", cachedLayer.getMediaType());
+  }
+
+  @Test
+  public void testWriteUncompressed_writesCompressionFile() throws IOException {
+    CachedLayer cachedLayer =
+        cacheStorageWriter.writeUncompressed(Blobs.from("layer"), LayerCompression.GZIP, null);
+
+    Path layerDirectory = cacheStorageFiles.getLayerDirectory(cachedLayer.getDigest());
+    Assert.assertEquals("gzip", readString(layerDirectory.resolve("compression")));
+    Assert.assertEquals("application/vnd.oci.image.layer.v1.tar+gzip", cachedLayer.getMediaType());
+  }
+
+  @Test
+  public void testWriteUncompressed_zstd() throws IOException {
+    CachedLayer cachedLayer =
+        cacheStorageWriter.writeUncompressed(Blobs.from("layer"), LayerCompression.ZSTD, null);
+
+    Assert.assertEquals("application/vnd.oci.image.layer.v1.tar+zstd", cachedLayer.getMediaType());
+    Assert.assertEquals("layer", Blobs.writeToString(decompress(cachedLayer.getBlob())));
+    Assert.assertEquals(getDigest(Blobs.from("layer")).getDigest(), cachedLayer.getDiffId());
+    Path layerDirectory = cacheStorageFiles.getLayerDirectory(cachedLayer.getDigest());
+    Assert.assertEquals("zstd", readString(layerDirectory.resolve("compression")));
+  }
+
+  @Test
+  public void testWriteUncompressed_none() throws IOException {
+    CachedLayer cachedLayer =
+        cacheStorageWriter.writeUncompressed(Blobs.from("layer"), LayerCompression.NONE, null);
+
+    Assert.assertEquals("application/vnd.oci.image.layer.v1.tar", cachedLayer.getMediaType());
+    Assert.assertEquals(cachedLayer.getDiffId(), cachedLayer.getDigest());
+    Assert.assertEquals("layer", Blobs.writeToString(cachedLayer.getBlob()));
+  }
+
+  @Test
+  public void testWriteUncompressed_invalidEntryIsReplaced() throws IOException {
+    CachedLayer cachedLayer =
+        cacheStorageWriter.writeUncompressed(Blobs.from("layer"), LayerCompression.GZIP, null);
+    Path layerDirectory = cacheStorageFiles.getLayerDirectory(cachedLayer.getDigest());
+    // A layer cached before the compression file existed.
+    Files.delete(layerDirectory.resolve("compression"));
+    Files.createFile(layerDirectory.resolve("marker"));
+
+    CachedLayer rewrittenLayer =
+        cacheStorageWriter.writeUncompressed(Blobs.from("layer"), LayerCompression.GZIP, null);
+
+    Assert.assertEquals(cachedLayer.getDigest(), rewrittenLayer.getDigest());
+    assertThat(listFileNames(layerDirectory))
+        .containsExactly(cachedLayer.getDiffId().getHash(), "compression");
+    Assert.assertEquals("gzip", readString(layerDirectory.resolve("compression")));
+    assertThat(listFileNames(cacheStorageFiles.getTemporaryDirectory())).isEmpty();
+  }
+
+  @Test
+  public void testWriteUncompressed_validEntryIsKept() throws IOException {
+    CachedLayer cachedLayer =
+        cacheStorageWriter.writeUncompressed(Blobs.from("layer"), LayerCompression.GZIP, null);
+    Path layerDirectory = cacheStorageFiles.getLayerDirectory(cachedLayer.getDigest());
+    Files.createFile(layerDirectory.resolve("marker"));
+
+    cacheStorageWriter.writeUncompressed(Blobs.from("layer"), LayerCompression.GZIP, null);
+
+    Assert.assertTrue(Files.exists(layerDirectory.resolve("marker")));
+    Assert.assertEquals("gzip", readString(layerDirectory.resolve("compression")));
+  }
+
+  @Test
+  public void testWriteUncompressed_entryWithOtherCompressionIsReplaced() throws IOException {
+    CachedLayer cachedLayer =
+        cacheStorageWriter.writeUncompressed(Blobs.from("layer"), LayerCompression.GZIP, null);
+    Path layerDirectory = cacheStorageFiles.getLayerDirectory(cachedLayer.getDigest());
+    Files.write(layerDirectory.resolve("compression"), "zstd".getBytes(StandardCharsets.UTF_8));
+    Files.createFile(layerDirectory.resolve("marker"));
+
+    cacheStorageWriter.writeUncompressed(Blobs.from("layer"), LayerCompression.GZIP, null);
+
+    assertThat(listFileNames(layerDirectory))
+        .containsExactly(cachedLayer.getDiffId().getHash(), "compression");
+    Assert.assertEquals("gzip", readString(layerDirectory.resolve("compression")));
+    assertThat(listFileNames(cacheStorageFiles.getTemporaryDirectory())).isEmpty();
+  }
+
+  @Test
+  public void testWriteUncompressed_waitsForReplaceLock()
+      throws IOException, InterruptedException, ExecutionException, TimeoutException {
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      Future<CachedLayer> future;
+      try (LockFile ignored =
+          LockFile.lock(cacheStorageFiles.getCacheDirectory().resolve("lock"))) {
+        future =
+            executor.submit(
+                () ->
+                    cacheStorageWriter.writeUncompressed(
+                        Blobs.from("layer"), LayerCompression.GZIP, null));
+        assertThrows(TimeoutException.class, () -> future.get(500, TimeUnit.MILLISECONDS));
+      }
+
+      CachedLayer cachedLayer = future.get(10, TimeUnit.SECONDS);
+      Path layerDirectory = cacheStorageFiles.getLayerDirectory(cachedLayer.getDigest());
+      Assert.assertEquals("gzip", readString(layerDirectory.resolve("compression")));
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testWriteTarLayer_keepsGzipEntryWhenZstdRequested()
+      throws IOException, CacheCorruptedException {
+    Blob uncompressed = Blobs.from("uncompressedLayerBlob");
+    DescriptorDigest diffId = getDigest(uncompressed).getDigest();
+    DescriptorDigest gzipDigest = getDigest(compress(uncompressed)).getDigest();
+    cacheStorageWriter.writeTarLayer(diffId, compress(uncompressed), LayerCompression.GZIP);
+
+    CachedLayer cachedLayer =
+        cacheStorageWriter.writeTarLayer(
+            diffId,
+            compress(uncompressed, CompressorStreamFactory.ZSTANDARD),
+            LayerCompression.ZSTD);
+
+    Assert.assertEquals("application/vnd.oci.image.layer.v1.tar+gzip", cachedLayer.getMediaType());
+    Assert.assertEquals(gzipDigest, cachedLayer.getDigest());
+    Path layerDirectory = cacheStorageFiles.getLocalDirectory().resolve(diffId.getHash());
+    assertThat(listFileNames(layerDirectory)).containsExactly(gzipDigest.getHash(), "compression");
+    Assert.assertEquals("gzip", readString(layerDirectory.resolve("compression")));
+  }
+
+  @Test
+  public void testWriteTarLayer_invalidEntryIsReplaced()
+      throws IOException, CacheCorruptedException {
+    Blob uncompressed = Blobs.from("uncompressedLayerBlob");
+    DescriptorDigest diffId = getDigest(uncompressed).getDigest();
+    cacheStorageWriter.writeTarLayer(diffId, compress(uncompressed), LayerCompression.GZIP);
+    Path layerDirectory = cacheStorageFiles.getLocalDirectory().resolve(diffId.getHash());
+    Files.delete(layerDirectory.resolve("compression"));
+
+    CachedLayer cachedLayer =
+        cacheStorageWriter.writeTarLayer(diffId, uncompressed, LayerCompression.NONE);
+
+    assertThat(listFileNames(layerDirectory)).containsExactly(diffId.getHash(), "compression");
+    Assert.assertEquals("none", readString(layerDirectory.resolve("compression")));
+    Assert.assertEquals("application/vnd.oci.image.layer.v1.tar", cachedLayer.getMediaType());
+    Assert.assertEquals("uncompressedLayerBlob", Blobs.writeToString(cachedLayer.getBlob()));
+    assertThat(listFileNames(cacheStorageFiles.getTemporaryDirectory())).isEmpty();
+  }
+
+  @Test
+  public void testWriteTarLayer_emptyCompressionFileIsReplaced()
+      throws IOException, CacheCorruptedException {
+    Blob uncompressed = Blobs.from("uncompressedLayerBlob");
+    DescriptorDigest diffId = getDigest(uncompressed).getDigest();
+    cacheStorageWriter.writeTarLayer(diffId, compress(uncompressed), LayerCompression.GZIP);
+    Path layerDirectory = cacheStorageFiles.getLocalDirectory().resolve(diffId.getHash());
+    Files.write(layerDirectory.resolve("compression"), new byte[0]);
+
+    CachedLayer cachedLayer =
+        cacheStorageWriter.writeTarLayer(diffId, uncompressed, LayerCompression.NONE);
+
+    assertThat(listFileNames(layerDirectory)).containsExactly(diffId.getHash(), "compression");
+    Assert.assertEquals("none", readString(layerDirectory.resolve("compression")));
+    Assert.assertEquals("application/vnd.oci.image.layer.v1.tar", cachedLayer.getMediaType());
   }
 
   @Test

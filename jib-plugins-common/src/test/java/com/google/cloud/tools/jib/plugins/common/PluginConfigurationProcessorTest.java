@@ -33,6 +33,7 @@ import com.google.cloud.tools.jib.api.JavaContainerBuilder;
 import com.google.cloud.tools.jib.api.Jib;
 import com.google.cloud.tools.jib.api.JibContainerBuilder;
 import com.google.cloud.tools.jib.api.JibContainerBuilderTestHelper;
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.api.LogEvent;
 import com.google.cloud.tools.jib.api.RegistryImage;
 import com.google.cloud.tools.jib.api.buildplan.AbsoluteUnixPath;
@@ -40,8 +41,10 @@ import com.google.cloud.tools.jib.api.buildplan.ContainerBuildPlan;
 import com.google.cloud.tools.jib.api.buildplan.FileEntriesLayer;
 import com.google.cloud.tools.jib.api.buildplan.FileEntry;
 import com.google.cloud.tools.jib.api.buildplan.FilePermissions;
+import com.google.cloud.tools.jib.api.buildplan.ImageFormat;
 import com.google.cloud.tools.jib.api.buildplan.ModificationTimeProvider;
 import com.google.cloud.tools.jib.api.buildplan.Platform;
+import com.google.cloud.tools.jib.configuration.BuildContext;
 import com.google.cloud.tools.jib.configuration.ImageConfiguration;
 import com.google.cloud.tools.jib.plugins.common.RawConfiguration.CredHelperConfiguration;
 import com.google.cloud.tools.jib.plugins.common.RawConfiguration.ExtraDirectoriesConfiguration;
@@ -179,6 +182,7 @@ public class PluginConfigurationProcessorTest {
     when(rawConfiguration.getFilesModificationTime()).thenReturn("EPOCH_PLUS_SECOND");
     when(rawConfiguration.getCreationTime()).thenReturn("EPOCH");
     when(rawConfiguration.getContainerizingMode()).thenReturn("exploded");
+    when(rawConfiguration.getLayerCompression()).thenReturn(LayerCompression.GZIP);
     when(rawConfiguration.getFromCredHelper()).thenReturn(fromCredHelper);
     when(rawConfiguration.getToCredHelper()).thenReturn(toCredHelper);
     when(projectProperties.getMajorJavaVersion()).thenReturn(8);
@@ -1186,6 +1190,37 @@ public class PluginConfigurationProcessorTest {
                 PluginConfigurationProcessor.getCreationTime("invalid format", projectProperties));
     assertThat(exception).hasMessageThat().isEqualTo("invalid format");
     assertThat(exception.getInvalidCreationTime()).isEqualTo("invalid format");
+  }
+
+  @Test
+  public void testLayerCompression_default() throws Exception {
+    JibContainerBuilder builder =
+        PluginConfigurationProcessor.processCommonConfiguration(
+            rawConfiguration, ignored -> Optional.empty(), projectProperties, containerizer);
+
+    assertThat(toBuildContext(builder).getLayerCompression()).isEqualTo(LayerCompression.GZIP);
+  }
+
+  @Test
+  public void testLayerCompression_survivesExtensionsAndDockerFormat() throws Exception {
+    when(rawConfiguration.getLayerCompression()).thenReturn(LayerCompression.NONE);
+
+    JibContainerBuilder builder =
+        PluginConfigurationProcessor.processCommonConfiguration(
+            rawConfiguration, ignored -> Optional.empty(), projectProperties, containerizer);
+    builder.applyContainerBuildPlan(builder.toContainerBuildPlan()).setFormat(ImageFormat.Docker);
+
+    assertThat(toBuildContext(builder).getLayerCompression()).isEqualTo(LayerCompression.NONE);
+  }
+
+  private BuildContext toBuildContext(JibContainerBuilder builder)
+      throws IOException, InvalidImageReferenceException, CacheDirectoryCreationException {
+    Path cacheDirectory = temporaryFolder.newFolder().toPath();
+    return JibContainerBuilderTestHelper.toBuildContext(
+        builder,
+        Containerizer.to(RegistryImage.named("ignored"))
+            .setBaseImageLayersCache(cacheDirectory)
+            .setApplicationLayersCache(cacheDirectory));
   }
 
   private ImageConfiguration getCommonImageConfiguration()

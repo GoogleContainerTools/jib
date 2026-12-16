@@ -29,13 +29,18 @@ public class ReferenceNoDiffIdLayer implements Layer {
   /** The {@link BlobDescriptor} of the compressed layer content. */
   private final BlobDescriptor blobDescriptor;
 
+  /** The media type of the layer in the image manifest. */
+  private final String mediaType;
+
   /**
-   * Instantiate with a {@link BlobDescriptor} and no diff ID.
+   * Instantiate with a {@link BlobDescriptor}, a media type and no diff ID.
    *
    * @param blobDescriptor the blob descriptor
+   * @param mediaType the media type of the layer in the image manifest
    */
-  public ReferenceNoDiffIdLayer(BlobDescriptor blobDescriptor) {
+  public ReferenceNoDiffIdLayer(BlobDescriptor blobDescriptor, String mediaType) {
     this.blobDescriptor = blobDescriptor;
+    this.mediaType = mediaType;
   }
 
   @Override
@@ -53,5 +58,15 @@ public class ReferenceNoDiffIdLayer implements Layer {
   public DescriptorDigest getDiffId() throws LayerPropertyNotFoundException {
     throw new LayerPropertyNotFoundException(
         "Diff ID not available for reference layer without diff ID");
+  }
+
+  /**
+   * Gets the media type of the layer in the image manifest.
+   *
+   * @return the media type
+   */
+  @Override
+  public String getMediaType() {
+    return mediaType;
   }
 }

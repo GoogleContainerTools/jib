@@ -75,4 +75,11 @@ public interface Layer {
    * @throws LayerPropertyNotFoundException if not available
    */
   DescriptorDigest getDiffId() throws LayerPropertyNotFoundException;
+
+  /**
+   * Returns the media type this layer has in an image manifest.
+   *
+   * @return the layer's media type, never null
+   */
+  String getMediaType();
 }

@@ -34,7 +34,9 @@ public class LayerTest {
 
   @Test
   public void testNew_reference() throws LayerPropertyNotFoundException {
-    Layer layer = new ReferenceLayer(mockBlobDescriptor, mockDiffId);
+    ReferenceLayer layer =
+        new ReferenceLayer(
+            mockBlobDescriptor, mockDiffId, "application/vnd.oci.image.layer.v1.tar+zstd");
 
     try {
       layer.getBlob();
@@ -45,11 +47,12 @@ public class LayerTest {
 
     Assert.assertEquals(mockBlobDescriptor, layer.getBlobDescriptor());
     Assert.assertEquals(mockDiffId, layer.getDiffId());
+    Assert.assertEquals("application/vnd.oci.image.layer.v1.tar+zstd", layer.getMediaType());
   }
 
   @Test
   public void testNew_digestOnly() throws LayerPropertyNotFoundException {
-    Layer layer = new DigestOnlyLayer(mockDescriptorDigest);
+    DigestOnlyLayer layer = new DigestOnlyLayer(mockDescriptorDigest);
 
     try {
       layer.getBlob();
@@ -60,6 +63,7 @@ public class LayerTest {
 
     Assert.assertFalse(layer.getBlobDescriptor().hasSize());
     Assert.assertEquals(mockDescriptorDigest, layer.getBlobDescriptor().getDigest());
+    Assert.assertEquals("application/vnd.docker.image.rootfs.diff.tar.gzip", layer.getMediaType());
 
     try {
       layer.getDiffId();

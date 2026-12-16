@@ -18,6 +18,7 @@ package com.google.cloud.tools.jib.cache;
 
 import com.google.cloud.tools.jib.api.DescriptorDigest;
 import com.google.cloud.tools.jib.api.ImageReference;
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.blob.Blob;
 import com.google.cloud.tools.jib.blob.BlobDescriptor;
 import com.google.cloud.tools.jib.blob.Blobs;
@@ -26,6 +27,7 @@ import com.google.cloud.tools.jib.filesystem.LockFile;
 import com.google.cloud.tools.jib.filesystem.TempDirectoryProvider;
 import com.google.cloud.tools.jib.hash.CountingDigestOutputStream;
 import com.google.cloud.tools.jib.hash.Digests;
+import com.google.cloud.tools.jib.image.LayerMediaTypes;
 import com.google.cloud.tools.jib.image.json.BuildableManifestTemplate;
 import com.google.cloud.tools.jib.image.json.ContainerConfigurationTemplate;
 import com.google.cloud.tools.jib.image.json.ImageMetadataTemplate;
@@ -36,7 +38,6 @@ import com.google.cloud.tools.jib.json.JsonTemplate;
 import com.google.cloud.tools.jib.json.JsonTemplateMapper;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
-import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -48,12 +49,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
-import java.util.zip.GZIPOutputStream;
 import javax.annotation.Nullable;
 import org.apache.commons.compress.compressors.CompressorException;
-import org.apache.commons.compress.compressors.CompressorStreamFactory;
 
 /** Writes to the default cache storage engine. */
 class CacheStorageWriter {
@@ -152,25 +153,6 @@ class CacheStorageWriter {
   }
 
   /**
-   * Decompresses the file to obtain the diff ID.
-   *
-   * @param compressedFile the file containing the compressed contents
-   * @return the digest of the decompressed file
-   * @throws IOException if an I/O exception occurs
-   */
-  private static DescriptorDigest getDiffIdByDecompressingFile(Path compressedFile)
-      throws IOException {
-    try (InputStream in =
-        new CompressorStreamFactory(true)
-            .createCompressorInputStream(
-                new BufferedInputStream(Files.newInputStream(compressedFile)))) {
-      return Digests.computeDigest(in).getDigest();
-    } catch (CompressorException e) {
-      throw new IOException(e);
-    }
-  }
-
-  /**
    * Writes a json template to the destination path by writing to a temporary file then moving the
    * file.
    *
@@ -202,8 +184,16 @@ class CacheStorageWriter {
 
   private final CacheStorageFiles cacheStorageFiles;
 
+  private final BooleanSupplier zstdAvailable;
+
   CacheStorageWriter(CacheStorageFiles cacheStorageFiles) {
+    this(cacheStorageFiles, LayerCompressions::isZstdAvailable);
+  }
+
+  @VisibleForTesting
+  CacheStorageWriter(CacheStorageFiles cacheStorageFiles, BooleanSupplier zstdAvailable) {
     this.cacheStorageFiles = cacheStorageFiles;
+    this.zstdAvailable = zstdAvailable;
   }
 
   /**
@@ -213,10 +203,15 @@ class CacheStorageWriter {
    * corresponding to the layer blob.
    *
    * @param compressedLayerBlob the compressed layer {@link Blob} to write out
+   * @param mediaType the media type of the layer in the image manifest
+   * @param configDiffId the diff ID of the layer in the image configuration, used when the layer
+   *     cannot be decompressed; {@code null} if unknown
    * @return the {@link CachedLayer} representing the written entry
    * @throws IOException if an I/O exception occurs
    */
-  CachedLayer writeCompressed(Blob compressedLayerBlob) throws IOException {
+  CachedLayer writeCompressed(
+      Blob compressedLayerBlob, String mediaType, @Nullable DescriptorDigest configDiffId)
+      throws IOException {
     // Creates the layers directory if it doesn't exist.
     Files.createDirectories(cacheStorageFiles.getLayersDirectory());
 
@@ -228,7 +223,8 @@ class CacheStorageWriter {
 
       // Writes the layer file to the temporary directory.
       WrittenLayer writtenLayer =
-          writeCompressedLayerBlobToDirectory(compressedLayerBlob, temporaryLayerDirectory);
+          writeCompressedLayerBlobToDirectory(
+              compressedLayerBlob, temporaryLayerDirectory, configDiffId);
 
       // Moves the temporary directory to the final location.
       moveIfDoesNotExist(
@@ -242,6 +238,7 @@ class CacheStorageWriter {
           .setLayerDiffId(writtenLayer.layerDiffId)
           .setLayerSize(writtenLayer.layerSize)
           .setLayerBlob(Blobs.from(layerFile))
+          .setLayerMediaType(mediaType)
           .build();
     }
   }
@@ -252,20 +249,24 @@ class CacheStorageWriter {
    * <p>Cache is written out in the form:
    *
    * <ul>
-   *   <li>The {@code uncompressedLayerBlob} is written to the layer directory under the layers
-   *       directory corresponding to the layer blob.
+   *   <li>The {@code uncompressedLayerBlob} is compressed with {@code compression} and written to
+   *       the layer directory under the layers directory corresponding to the layer blob.
+   *   <li>The name of {@code compression} is written to the compression file in the layer
+   *       directory.
    *   <li>The {@code selector} is written to the selector file under the selectors directory.
    * </ul>
    *
    * @param uncompressedLayerBlob the {@link Blob} containing the uncompressed layer contents to
    *     write out
+   * @param compression the compression to write the layer with
    * @param selector the optional selector digest to also reference this layer data. A selector
    *     digest may be a secondary identifier for a layer that is distinct from the default layer
    *     digest.
    * @return the {@link CachedLayer} representing the written entry
    * @throws IOException if an I/O exception occurs
    */
-  CachedLayer writeUncompressed(Blob uncompressedLayerBlob, @Nullable DescriptorDigest selector)
+  CachedLayer writeUncompressed(
+      Blob uncompressedLayerBlob, LayerCompression compression, @Nullable DescriptorDigest selector)
       throws IOException {
     // Creates the layers directory if it doesn't exist.
     Files.createDirectories(cacheStorageFiles.getLayersDirectory());
@@ -279,11 +280,16 @@ class CacheStorageWriter {
 
       // Writes the layer file to the temporary directory.
       WrittenLayer writtenLayer =
-          writeUncompressedLayerBlobToDirectory(uncompressedLayerBlob, temporaryLayerDirectory);
+          writeUncompressedLayerBlobToDirectory(
+              uncompressedLayerBlob, temporaryLayerDirectory, compression);
+      writeCompressionFile(temporaryLayerDirectory, compression);
 
       // Moves the temporary directory to the final location.
-      moveIfDoesNotExist(
-          temporaryLayerDirectory, cacheStorageFiles.getLayerDirectory(writtenLayer.layerDigest));
+      moveOrReplaceInvalid(
+          temporaryLayerDirectory,
+          cacheStorageFiles.getLayerDirectory(writtenLayer.layerDigest),
+          compression::equals,
+          tempDirectoryProvider);
 
       // Updates cachedLayer with the blob information.
       Path layerFile =
@@ -293,7 +299,8 @@ class CacheStorageWriter {
               .setLayerDigest(writtenLayer.layerDigest)
               .setLayerDiffId(writtenLayer.layerDiffId)
               .setLayerSize(writtenLayer.layerSize)
-              .setLayerBlob(Blobs.from(layerFile));
+              .setLayerBlob(Blobs.from(layerFile))
+              .setLayerMediaType(LayerMediaTypes.forCompression(compression));
 
       // Write the selector file.
       if (selector != null) {
@@ -305,13 +312,18 @@ class CacheStorageWriter {
   }
 
   /**
-   * Saves a local base image layer.
+   * Saves a local base image layer. A layer already saved with a recorded compression is kept and
+   * returned as stored, whatever its compression.
    *
    * @param diffId the layer blob's diff ID
-   * @param compressedBlob the blob to save
+   * @param blob the blob to save, already in {@code compression}
+   * @param compression the compression of {@code blob}
+   * @return the {@link CachedLayer} representing the entry in the cache
+   * @throws CacheCorruptedException if the layer already saved was found to be corrupted
    * @throws IOException if an I/O exception occurs
    */
-  CachedLayer writeTarLayer(DescriptorDigest diffId, Blob compressedBlob) throws IOException {
+  CachedLayer writeTarLayer(DescriptorDigest diffId, Blob blob, LayerCompression compression)
+      throws IOException, CacheCorruptedException {
     Files.createDirectories(cacheStorageFiles.getLocalDirectory());
     Files.createDirectories(cacheStorageFiles.getTemporaryDirectory());
     try (TempDirectoryProvider tempDirectoryProvider = new TempDirectoryProvider()) {
@@ -322,7 +334,7 @@ class CacheStorageWriter {
       BlobDescriptor layerBlobDescriptor;
       try (OutputStream fileOutputStream =
           new BufferedOutputStream(Files.newOutputStream(temporaryLayerFile))) {
-        layerBlobDescriptor = compressedBlob.writeTo(fileOutputStream);
+        layerBlobDescriptor = blob.writeTo(fileOutputStream);
       }
 
       // Renames the temporary layer file to its digest
@@ -330,19 +342,93 @@ class CacheStorageWriter {
       String fileName = layerBlobDescriptor.getDigest().getHash();
       Path digestLayerFile = temporaryLayerDirectory.resolve(fileName);
       moveIfDoesNotExist(temporaryLayerFile, digestLayerFile);
+      writeCompressionFile(temporaryLayerDirectory, compression);
 
       // Moves the temporary directory to directory named with diff ID
       // (temp/<digest> -> <diffID>/<digest>)
       Path destination = cacheStorageFiles.getLocalDirectory().resolve(diffId.getHash());
-      moveIfDoesNotExist(temporaryLayerDirectory, destination);
+      moveOrReplaceInvalid(
+          temporaryLayerDirectory, destination, stored -> true, tempDirectoryProvider);
 
+      if (!Files.exists(destination.resolve(fileName))) {
+        return readStoredTarLayer(diffId, destination);
+      }
       return CachedLayer.builder()
           .setLayerDigest(layerBlobDescriptor.getDigest())
           .setLayerDiffId(diffId)
           .setLayerSize(layerBlobDescriptor.getSize())
           .setLayerBlob(Blobs.from(destination.resolve(fileName)))
+          .setLayerMediaType(LayerMediaTypes.forCompression(compression))
           .build();
     }
+  }
+
+  /**
+   * Moves {@code temporaryLayerDirectory} to {@code destination}. A {@code destination} without a
+   * recorded compression, or with one that {@code isValidCompression} rejects, is invalid and gets
+   * replaced; any other is kept.
+   *
+   * @param temporaryLayerDirectory the directory holding the new layer
+   * @param destination the directory of the layer in the cache
+   * @param isValidCompression tells whether a recorded compression makes {@code destination} valid
+   * @param tempDirectoryProvider provides the directory the invalid entry is moved to
+   * @throws IOException if an I/O exception occurs
+   */
+  private void moveOrReplaceInvalid(
+      Path temporaryLayerDirectory,
+      Path destination,
+      Predicate<LayerCompression> isValidCompression,
+      TempDirectoryProvider tempDirectoryProvider)
+      throws IOException {
+    // Without the lock, a second writer could move away the valid directory the first installed.
+    try (LockFile ignored = LockFile.lock(cacheStorageFiles.getCacheDirectory().resolve("lock"))) {
+      if (Files.exists(destination)
+          && !cacheStorageFiles
+              .readCompression(destination)
+              .filter(isValidCompression)
+              .isPresent()) {
+        Path discardedDirectory =
+            tempDirectoryProvider.newDirectory(cacheStorageFiles.getTemporaryDirectory());
+        Files.move(destination, discardedDirectory.resolve(destination.getFileName()));
+      }
+      moveIfDoesNotExist(temporaryLayerDirectory, destination);
+    }
+  }
+
+  private void writeCompressionFile(Path layerDirectory, LayerCompression compression)
+      throws IOException {
+    Files.write(
+        cacheStorageFiles.getCompressionFile(layerDirectory),
+        compression.getName().getBytes(StandardCharsets.UTF_8));
+  }
+
+  /**
+   * Reads the local base image layer stored in {@code layerDirectory}.
+   *
+   * @param diffId the diff ID of the layer
+   * @param layerDirectory the directory of the layer
+   * @return the stored layer
+   * @throws CacheCorruptedException if the directory does not hold one layer file and its
+   *     compression
+   * @throws IOException if an I/O exception occurs
+   */
+  private CachedLayer readStoredTarLayer(DescriptorDigest diffId, Path layerDirectory)
+      throws IOException, CacheCorruptedException {
+    Path layerFile = cacheStorageFiles.getLocalLayerFile(diffId);
+    Optional<LayerCompression> storedCompression =
+        cacheStorageFiles.readCompression(layerDirectory);
+    if (!storedCompression.isPresent()) {
+      throw new CacheCorruptedException(
+          cacheStorageFiles.getCacheDirectory(),
+          "No layer compression recorded in directory: " + layerDirectory);
+    }
+    return CachedLayer.builder()
+        .setLayerDigest(cacheStorageFiles.getDigestFromFilename(layerFile))
+        .setLayerDiffId(diffId)
+        .setLayerSize(Files.size(layerFile))
+        .setLayerBlob(Blobs.from(layerFile))
+        .setLayerMediaType(LayerMediaTypes.forCompression(storedCompression.get()))
+        .build();
   }
 
   /**
@@ -383,11 +469,14 @@ class CacheStorageWriter {
    *
    * @param compressedLayerBlob the compressed layer {@link Blob}
    * @param layerDirectory the directory for the layer
+   * @param configDiffId the diff ID of the layer in the image configuration; {@code null} if
+   *     unknown
    * @return a {@link WrittenLayer} with the written layer information
    * @throws IOException if an I/O exception occurs
    */
   private WrittenLayer writeCompressedLayerBlobToDirectory(
-      Blob compressedLayerBlob, Path layerDirectory) throws IOException {
+      Blob compressedLayerBlob, Path layerDirectory, @Nullable DescriptorDigest configDiffId)
+      throws IOException {
     // Writes the layer file to the temporary directory.
     Path temporaryLayerFile = cacheStorageFiles.getTemporaryLayerFile(layerDirectory);
 
@@ -397,8 +486,10 @@ class CacheStorageWriter {
       layerBlobDescriptor = compressedLayerBlob.writeTo(fileOutputStream);
     }
 
-    // Gets the diff ID.
-    DescriptorDigest layerDiffId = getDiffIdByDecompressingFile(temporaryLayerFile);
+    // The decoder comes from the content: images exist whose zstd layers are declared as gzip.
+    Optional<LayerCompression> detected = LayerCompressions.detect(temporaryLayerFile);
+    DescriptorDigest layerDiffId =
+        getDiffId(temporaryLayerFile, layerBlobDescriptor.getDigest(), detected, configDiffId);
 
     // Renames the temporary layer file to the correct filename.
     Path layerFile = layerDirectory.resolve(cacheStorageFiles.getLayerFilename(layerDiffId));
@@ -409,27 +500,76 @@ class CacheStorageWriter {
   }
 
   /**
-   * Writes an uncompressed {@code layerBlob} to the {@code layerDirectory}.
+   * Gets the diff ID of a layer file by decompressing it, or from the image configuration when the
+   * file cannot be decompressed.
+   *
+   * @param layerFile the file containing the layer as pulled
+   * @param layerDigest the digest of {@code layerFile}
+   * @param detected the compression detected from the content of {@code layerFile}
+   * @param configDiffId the diff ID of the layer in the image configuration; {@code null} if
+   *     unknown
+   * @return the diff ID
+   * @throws IOException if an I/O exception occurs, or the diff ID cannot be determined
+   */
+  private DescriptorDigest getDiffId(
+      Path layerFile,
+      DescriptorDigest layerDigest,
+      Optional<LayerCompression> detected,
+      @Nullable DescriptorDigest configDiffId)
+      throws IOException {
+    if (detected.isPresent()) {
+      Optional<InputStream> decompressed =
+          LayerCompressions.decompress(layerFile, detected.get(), zstdAvailable);
+      if (decompressed.isPresent()) {
+        try (InputStream in = decompressed.get()) {
+          return Digests.computeDigest(in).getDigest();
+        }
+      }
+    }
+    if (configDiffId != null) {
+      return configDiffId;
+    }
+    if (!detected.isPresent()) {
+      throw new IOException(
+          new CompressorException("No Compressor found for the stream signature."));
+    }
+    throw new IOException(
+        "Cannot decompress the "
+            + detected.get().getName()
+            + "-compressed layer "
+            + layerDigest
+            + ": no decoder is available"
+            + (LayerCompression.ZSTD.equals(detected.get())
+                ? "; com.github.luben:zstd-jni is needed to decompress it"
+                : ""));
+  }
+
+  /**
+   * Writes an uncompressed {@code layerBlob} to the {@code layerDirectory}, compressed with {@code
+   * compression}.
    *
    * @param uncompressedLayerBlob the uncompressed layer {@link Blob}
    * @param layerDirectory the directory for the layer
+   * @param compression the compression to write the layer with
    * @return a {@link WrittenLayer} with the written layer information
    * @throws IOException if an I/O exception occurs
    */
   private WrittenLayer writeUncompressedLayerBlobToDirectory(
-      Blob uncompressedLayerBlob, Path layerDirectory) throws IOException {
+      Blob uncompressedLayerBlob, Path layerDirectory, LayerCompression compression)
+      throws IOException {
     Path temporaryLayerFile = cacheStorageFiles.getTemporaryLayerFile(layerDirectory);
 
     try (CountingDigestOutputStream compressedDigestOutputStream =
         new CountingDigestOutputStream(
             new BufferedOutputStream(Files.newOutputStream(temporaryLayerFile)))) {
-      // Writes the layer with GZIP compression. The original bytes are captured as the layer's
-      // diff ID and the bytes outputted from the GZIP compression are captured as the layer's
+      // Writes the layer with the compression. The original bytes are captured as the layer's
+      // diff ID and the bytes outputted from the compression are captured as the layer's
       // content descriptor.
-      GZIPOutputStream compressorStream = new GZIPOutputStream(compressedDigestOutputStream);
+      OutputStream compressorStream =
+          LayerCompressions.compress(compression, compressedDigestOutputStream);
       DescriptorDigest layerDiffId = uncompressedLayerBlob.writeTo(compressorStream).getDigest();
 
-      // The GZIPOutputStream must be closed in order to write out the remaining compressed data.
+      // The compressor stream must be closed in order to write out the remaining compressed data.
       compressorStream.close();
       BlobDescriptor blobDescriptor = compressedDigestOutputStream.computeDigest();
       DescriptorDigest layerDigest = blobDescriptor.getDigest();

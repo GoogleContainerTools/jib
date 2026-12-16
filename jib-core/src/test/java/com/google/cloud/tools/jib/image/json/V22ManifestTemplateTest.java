@@ -17,6 +17,7 @@
 package com.google.cloud.tools.jib.image.json;
 
 import com.google.cloud.tools.jib.api.DescriptorDigest;
+import com.google.cloud.tools.jib.image.LayerMediaTypes;
 import com.google.cloud.tools.jib.image.json.BuildableManifestTemplate.ContentDescriptorTemplate;
 import com.google.cloud.tools.jib.json.JsonTemplateMapper;
 import com.google.common.collect.ImmutableMap;
@@ -53,7 +54,8 @@ public class V22ManifestTemplateTest {
     manifestJson.addLayer(
         1000_000,
         DescriptorDigest.fromHash(
-            "4945ba5011739b0b98c4a41afe224e417f47c7c99b2ce76830999c9a0861b236"));
+            "4945ba5011739b0b98c4a41afe224e417f47c7c99b2ce76830999c9a0861b236"),
+        LayerMediaTypes.DOCKER_GZIP);
 
     // Serializes the JSON object.
     Assert.assertEquals(expectedJson, JsonTemplateMapper.toUtf8String(manifestJson));

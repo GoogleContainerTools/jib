@@ -19,8 +19,13 @@ package com.google.cloud.tools.jib.cli.war;
 import static com.google.common.truth.Truth.assertThat;
 import static org.mockito.Mockito.when;
 
+import com.google.cloud.tools.jib.api.CacheDirectoryCreationException;
+import com.google.cloud.tools.jib.api.Containerizer;
 import com.google.cloud.tools.jib.api.InvalidImageReferenceException;
 import com.google.cloud.tools.jib.api.JibContainerBuilder;
+import com.google.cloud.tools.jib.api.JibContainerBuilderTestHelper;
+import com.google.cloud.tools.jib.api.LayerCompression;
+import com.google.cloud.tools.jib.api.RegistryImage;
 import com.google.cloud.tools.jib.api.buildplan.AbsoluteUnixPath;
 import com.google.cloud.tools.jib.api.buildplan.ContainerBuildPlan;
 import com.google.cloud.tools.jib.api.buildplan.FileEntriesLayer;
@@ -37,7 +42,9 @@ import java.nio.file.Paths;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Optional;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
@@ -45,6 +52,8 @@ import org.mockito.junit.MockitoJUnitRunner;
 /** Tests for {@link WarFiles}. */
 @RunWith(MockitoJUnitRunner.class)
 public class WarFilesTest {
+
+  @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
 
   @Mock private StandardWarExplodedProcessor mockStandardWarExplodedProcessor;
   @Mock private CommonCliOptions mockCommonCliOptions;
@@ -159,5 +168,28 @@ public class WarFilesTest {
     ContainerBuildPlan buildPlan = containerBuilder.toContainerBuildPlan();
 
     assertThat(buildPlan.getCmd()).isNull();
+  }
+
+  @Test
+  public void testToJibContainerBuilder_layerCompression()
+      throws IOException, InvalidImageReferenceException, CacheDirectoryCreationException {
+    when(mockCommonContainerConfigCliOptions.getLayerCompression())
+        .thenReturn(Optional.of(LayerCompression.ZSTD));
+
+    JibContainerBuilder containerBuilder =
+        WarFiles.toJibContainerBuilder(
+            mockStandardWarExplodedProcessor,
+            mockCommonCliOptions,
+            mockCommonContainerConfigCliOptions,
+            mockLogger);
+    Containerizer containerizer =
+        Containerizer.to(RegistryImage.named("test-image-ref"))
+            .setBaseImageLayersCache(temporaryFolder.newFolder().toPath())
+            .setApplicationLayersCache(temporaryFolder.newFolder().toPath());
+
+    assertThat(
+            JibContainerBuilderTestHelper.toBuildContext(containerBuilder, containerizer)
+                .getLayerCompression())
+        .isEqualTo(LayerCompression.ZSTD);
   }
 }

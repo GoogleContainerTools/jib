@@ -49,4 +49,15 @@ public class DigestOnlyLayer implements Layer {
   public DescriptorDigest getDiffId() throws LayerPropertyNotFoundException {
     throw new LayerPropertyNotFoundException("Diff ID not available for digest-only layer");
   }
+
+  /**
+   * Gets the media type of the layer. Digest-only layers come from V2.1 manifests, whose layers are
+   * always gzip-compressed.
+   *
+   * @return the media type
+   */
+  @Override
+  public String getMediaType() {
+    return LayerMediaTypes.DOCKER_GZIP;
+  }
 }

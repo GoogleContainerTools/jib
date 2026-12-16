@@ -33,6 +33,7 @@ public class CachedLayer implements Layer {
     @Nullable private DescriptorDigest layerDiffId;
     private long layerSize = -1;
     @Nullable private Blob layerBlob;
+    @Nullable private String layerMediaType;
 
     private Builder() {}
 
@@ -56,6 +57,11 @@ public class CachedLayer implements Layer {
       return this;
     }
 
+    public Builder setLayerMediaType(String layerMediaType) {
+      this.layerMediaType = layerMediaType;
+      return this;
+    }
+
     boolean hasLayerBlob() {
       return layerBlob != null;
     }
@@ -70,7 +76,8 @@ public class CachedLayer implements Layer {
           Preconditions.checkNotNull(layerDigest, "layerDigest required"),
           Preconditions.checkNotNull(layerDiffId, "layerDiffId required"),
           layerSize,
-          Preconditions.checkNotNull(layerBlob, "layerBlob required"));
+          Preconditions.checkNotNull(layerBlob, "layerBlob required"),
+          Preconditions.checkNotNull(layerMediaType, "layerMediaType required"));
     }
   }
 
@@ -86,11 +93,17 @@ public class CachedLayer implements Layer {
   private final DescriptorDigest layerDiffId;
   private final BlobDescriptor blobDescriptor;
   private final Blob layerBlob;
+  private final String layerMediaType;
 
   private CachedLayer(
-      DescriptorDigest layerDigest, DescriptorDigest layerDiffId, long layerSize, Blob layerBlob) {
+      DescriptorDigest layerDigest,
+      DescriptorDigest layerDiffId,
+      long layerSize,
+      Blob layerBlob,
+      String layerMediaType) {
     this.layerDiffId = layerDiffId;
     this.layerBlob = layerBlob;
+    this.layerMediaType = layerMediaType;
     this.blobDescriptor = new BlobDescriptor(layerSize, layerDigest);
   }
 
@@ -115,5 +128,10 @@ public class CachedLayer implements Layer {
   @Override
   public BlobDescriptor getBlobDescriptor() {
     return blobDescriptor;
+  }
+
+  @Override
+  public String getMediaType() {
+    return layerMediaType;
   }
 }

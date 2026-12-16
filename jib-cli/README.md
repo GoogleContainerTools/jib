@@ -225,6 +225,7 @@ Option | Description
 `--from`          | The base image to use.
 `--image-format`  | Format of container, candidates: Docker, OCI, default: Docker.
 `--labels`        | Labels to write into container metadata, example: `--labels=label1=value1,label2=value2`.
+`--layer-compression` | Compression of the layers Jib builds: gzip, zstd or none, default: gzip. Base image layers from a registry keep their own compression. Uncompressed layers of a Docker daemon or tar base image get this compression when they are first cached and keep it afterwards; use an empty `--base-image-cache` to apply a new value. In the Docker format a zstd layer gets the media type `application/vnd.docker.image.rootfs.diff.tar.zstd`, which the Docker specification does not define but major tools implement (containerd since 2.0, BuildKit); the OCI format defines a zstd type.
 `--program-args`  | Program arguments for container entrypoint.
 `-u, --user`      | The user to run the container as, example: `--user=myuser:mygroup`.
 `--volumes`       | Directories on container to hold extra volumes, example: `--volumes=/var/log,/var/log2`.
@@ -348,6 +349,8 @@ from:
 creationTime: 2000
 
 format: Docker # Docker or OCI
+
+layerCompression: gzip # gzip, zstd or none; see --layer-compression
 
 # container environment variables
 environment:

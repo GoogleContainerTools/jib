@@ -47,6 +47,7 @@ public class ContainerParameters {
   private final Property<String> mainClass;
   @Nullable private List<String> args;
   private ImageFormat format = ImageFormat.Docker;
+  private String layerCompression = "gzip";
   private List<String> ports = Collections.emptyList();
   private List<String> volumes = Collections.emptyList();
   private MapProperty<String, String> labels;
@@ -196,6 +197,19 @@ public class ContainerParameters {
 
   public void setFormat(String format) {
     this.format = ImageFormat.valueOf(format);
+  }
+
+  @Input
+  @Optional
+  public String getLayerCompression() {
+    if (System.getProperty(PropertyNames.CONTAINER_LAYER_COMPRESSION) != null) {
+      return System.getProperty(PropertyNames.CONTAINER_LAYER_COMPRESSION);
+    }
+    return layerCompression;
+  }
+
+  public void setLayerCompression(String layerCompression) {
+    this.layerCompression = layerCompression;
   }
 
   @Input

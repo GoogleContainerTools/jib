@@ -18,11 +18,13 @@ package com.google.cloud.tools.jib.cache;
 
 import com.google.cloud.tools.jib.api.CacheDirectoryCreationException;
 import com.google.cloud.tools.jib.api.DescriptorDigest;
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.api.buildplan.AbsoluteUnixPath;
 import com.google.cloud.tools.jib.api.buildplan.FileEntriesLayer;
 import com.google.cloud.tools.jib.api.buildplan.FileEntry;
 import com.google.cloud.tools.jib.blob.Blob;
 import com.google.cloud.tools.jib.blob.Blobs;
+import com.google.cloud.tools.jib.image.LayerMediaTypes;
 import com.google.common.collect.ImmutableList;
 import com.google.common.io.ByteStreams;
 import java.io.ByteArrayInputStream;
@@ -163,9 +165,11 @@ public class CacheTest {
       throws IOException, CacheDirectoryCreationException, CacheCorruptedException {
     Cache cache = Cache.withDirectory(temporaryFolder.newFolder().toPath());
 
-    verifyIsLayer1(cache.writeCompressedLayer(compress(layerBlob1)));
-    verifyIsLayer1(cache.retrieve(layerDigest1).orElseThrow(AssertionError::new));
-    Assert.assertFalse(cache.retrieve(layerDigest2).isPresent());
+    verifyIsLayer1(
+        cache.writeCompressedLayer(compress(layerBlob1), LayerMediaTypes.DOCKER_GZIP, null));
+    verifyIsLayer1(
+        cache.retrieve(layerDigest1, LayerMediaTypes.DOCKER_GZIP).orElseThrow(AssertionError::new));
+    Assert.assertFalse(cache.retrieve(layerDigest2, LayerMediaTypes.DOCKER_GZIP).isPresent());
   }
 
   @Test
@@ -173,9 +177,10 @@ public class CacheTest {
       throws IOException, CacheDirectoryCreationException, CacheCorruptedException {
     Cache cache = Cache.withDirectory(temporaryFolder.newFolder().toPath());
 
-    verifyIsLayer1(cache.writeUncompressedLayer(layerBlob1, layerEntries1));
-    verifyIsLayer1(cache.retrieve(layerDigest1).orElseThrow(AssertionError::new));
-    Assert.assertFalse(cache.retrieve(layerDigest2).isPresent());
+    verifyIsLayer1(cache.writeUncompressedLayer(layerBlob1, layerEntries1, LayerCompression.GZIP));
+    verifyIsLayer1(
+        cache.retrieve(layerDigest1, LayerMediaTypes.DOCKER_GZIP).orElseThrow(AssertionError::new));
+    Assert.assertFalse(cache.retrieve(layerDigest2, LayerMediaTypes.DOCKER_GZIP).isPresent());
   }
 
   @Test
@@ -183,14 +188,15 @@ public class CacheTest {
       throws IOException, CacheDirectoryCreationException, CacheCorruptedException {
     Cache cache = Cache.withDirectory(temporaryFolder.newFolder().toPath());
 
-    verifyIsLayer1(cache.writeUncompressedLayer(layerBlob1, layerEntries1));
-    verifyIsLayer1(cache.retrieve(layerEntries1).orElseThrow(AssertionError::new));
-    Assert.assertFalse(cache.retrieve(layerDigest2).isPresent());
+    verifyIsLayer1(cache.writeUncompressedLayer(layerBlob1, layerEntries1, LayerCompression.GZIP));
+    verifyIsLayer1(
+        cache.retrieve(layerEntries1, LayerCompression.GZIP).orElseThrow(AssertionError::new));
+    Assert.assertFalse(cache.retrieve(layerDigest2, LayerMediaTypes.DOCKER_GZIP).isPresent());
 
     // A source file modification results in the cached layer to be out-of-date and not retrieved.
     Files.setLastModifiedTime(
         layerEntries1.get(0).getSourceFile(), FileTime.from(Instant.now().plusSeconds(1)));
-    Assert.assertFalse(cache.retrieve(layerEntries1).isPresent());
+    Assert.assertFalse(cache.retrieve(layerEntries1, LayerCompression.GZIP).isPresent());
   }
 
   @Test
@@ -198,12 +204,117 @@ public class CacheTest {
       throws IOException, CacheDirectoryCreationException, CacheCorruptedException {
     Cache cache = Cache.withDirectory(temporaryFolder.newFolder().toPath());
 
-    verifyIsLayer1(cache.writeUncompressedLayer(layerBlob1, layerEntries1));
-    verifyIsLayer2(cache.writeUncompressedLayer(layerBlob2, layerEntries2));
-    verifyIsLayer1(cache.retrieve(layerDigest1).orElseThrow(AssertionError::new));
-    verifyIsLayer2(cache.retrieve(layerDigest2).orElseThrow(AssertionError::new));
-    verifyIsLayer1(cache.retrieve(layerEntries1).orElseThrow(AssertionError::new));
-    verifyIsLayer2(cache.retrieve(layerEntries2).orElseThrow(AssertionError::new));
+    verifyIsLayer1(cache.writeUncompressedLayer(layerBlob1, layerEntries1, LayerCompression.GZIP));
+    verifyIsLayer2(cache.writeUncompressedLayer(layerBlob2, layerEntries2, LayerCompression.GZIP));
+    verifyIsLayer1(
+        cache.retrieve(layerDigest1, LayerMediaTypes.DOCKER_GZIP).orElseThrow(AssertionError::new));
+    verifyIsLayer2(
+        cache.retrieve(layerDigest2, LayerMediaTypes.DOCKER_GZIP).orElseThrow(AssertionError::new));
+    verifyIsLayer1(
+        cache.retrieve(layerEntries1, LayerCompression.GZIP).orElseThrow(AssertionError::new));
+    verifyIsLayer2(
+        cache.retrieve(layerEntries2, LayerCompression.GZIP).orElseThrow(AssertionError::new));
+  }
+
+  @Test
+  public void testRetrieve_byEntries_otherCompressionIsMiss()
+      throws IOException, CacheDirectoryCreationException, CacheCorruptedException {
+    Cache cache = Cache.withDirectory(temporaryFolder.newFolder().toPath());
+
+    cache.writeUncompressedLayer(layerBlob1, layerEntries1, LayerCompression.GZIP);
+    Assert.assertTrue(cache.retrieve(layerEntries1, LayerCompression.GZIP).isPresent());
+    Assert.assertFalse(cache.retrieve(layerEntries1, LayerCompression.ZSTD).isPresent());
+
+    cache.writeUncompressedLayer(layerBlob1, layerEntries1, LayerCompression.ZSTD);
+    Assert.assertEquals(
+        "application/vnd.oci.image.layer.v1.tar+zstd",
+        cache
+            .retrieve(layerEntries1, LayerCompression.ZSTD)
+            .orElseThrow(AssertionError::new)
+            .getMediaType());
+    Assert.assertFalse(cache.retrieve(layerEntries1, LayerCompression.GZIP).isPresent());
+  }
+
+  @Test
+  public void testRetrieve_byEntries_layerCachedBeforeUpgradeIsRebuiltOnce()
+      throws IOException, CacheDirectoryCreationException, CacheCorruptedException {
+    Path cacheDirectory = temporaryFolder.newFolder().toPath();
+    Cache cache = Cache.withDirectory(cacheDirectory);
+
+    CachedLayer firstWrite =
+        cache.writeUncompressedLayer(layerBlob1, layerEntries1, LayerCompression.GZIP);
+    Files.delete(layerCompressionFile(cacheDirectory, firstWrite.getDigest()));
+    Assert.assertFalse(cache.retrieve(layerEntries1, LayerCompression.GZIP).isPresent());
+
+    CachedLayer secondWrite =
+        cache.writeUncompressedLayer(layerBlob1, layerEntries1, LayerCompression.GZIP);
+    Assert.assertEquals(firstWrite.getDigest(), secondWrite.getDigest());
+    Assert.assertTrue(cache.retrieve(layerEntries1, LayerCompression.GZIP).isPresent());
+  }
+
+  @Test
+  public void testRetrieve_byDigest_ignoresCompressionFile()
+      throws IOException, CacheDirectoryCreationException, CacheCorruptedException {
+    Path cacheDirectory = temporaryFolder.newFolder().toPath();
+    Cache cache = Cache.withDirectory(cacheDirectory);
+
+    DescriptorDigest digest =
+        cache.writeUncompressedLayer(layerBlob1, layerEntries1, LayerCompression.GZIP).getDigest();
+    Assert.assertEquals(
+        "application/vnd.docker.image.rootfs.diff.tar.gzip",
+        cache
+            .retrieve(digest, LayerMediaTypes.DOCKER_GZIP)
+            .orElseThrow(AssertionError::new)
+            .getMediaType());
+
+    Files.delete(layerCompressionFile(cacheDirectory, digest));
+    Assert.assertEquals(
+        "application/vnd.docker.image.rootfs.diff.tar.gzip",
+        cache
+            .retrieve(digest, LayerMediaTypes.DOCKER_GZIP)
+            .orElseThrow(AssertionError::new)
+            .getMediaType());
+  }
+
+  @Test
+  public void testRetrieve_byEntries_pulledLayerWithSameDigestIsReplaced()
+      throws IOException, CacheDirectoryCreationException, CacheCorruptedException {
+    Cache cache = Cache.withDirectory(temporaryFolder.newFolder().toPath());
+
+    CachedLayer pulledLayer =
+        cache.writeCompressedLayer(compress(layerBlob1), LayerMediaTypes.DOCKER_GZIP, null);
+    Assert.assertFalse(cache.retrieve(layerEntries1, LayerCompression.GZIP).isPresent());
+
+    cache.writeUncompressedLayer(layerBlob1, layerEntries1, LayerCompression.GZIP);
+    Assert.assertEquals(
+        pulledLayer.getDigest(),
+        cache
+            .retrieve(layerEntries1, LayerCompression.GZIP)
+            .orElseThrow(AssertionError::new)
+            .getDigest());
+  }
+
+  @Test
+  public void testRetrieveTarLayer_usesRecordedCompression()
+      throws IOException, CacheDirectoryCreationException, CacheCorruptedException {
+    Path cacheDirectory = temporaryFolder.newFolder().toPath();
+    Cache cache = Cache.withDirectory(cacheDirectory);
+    CacheStorageFiles cacheStorageFiles = new CacheStorageFiles(cacheDirectory);
+
+    cache.writeTarLayer(layerDiffId1, compress(layerBlob1), LayerCompression.GZIP);
+    Assert.assertEquals(
+        "application/vnd.oci.image.layer.v1.tar+gzip",
+        cache.retrieveTarLayer(layerDiffId1).orElseThrow(AssertionError::new).getMediaType());
+
+    Files.delete(
+        cacheStorageFiles.getCompressionFile(
+            cacheStorageFiles.getLocalDirectory().resolve(layerDiffId1.getHash())));
+    Assert.assertFalse(cache.retrieveTarLayer(layerDiffId1).isPresent());
+  }
+
+  private static Path layerCompressionFile(Path cacheDirectory, DescriptorDigest layerDigest) {
+    CacheStorageFiles cacheStorageFiles = new CacheStorageFiles(cacheDirectory);
+    return cacheStorageFiles.getCompressionFile(cacheStorageFiles.getLayerDirectory(layerDigest));
   }
 
   /**

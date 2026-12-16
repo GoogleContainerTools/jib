@@ -24,6 +24,7 @@ import com.google.cloud.tools.jib.configuration.DockerHealthCheck;
 import com.google.cloud.tools.jib.image.DigestOnlyLayer;
 import com.google.cloud.tools.jib.image.Image;
 import com.google.cloud.tools.jib.image.LayerCountMismatchException;
+import com.google.cloud.tools.jib.image.LayerMediaTypes;
 import com.google.cloud.tools.jib.image.LayerPropertyNotFoundException;
 import com.google.cloud.tools.jib.image.ReferenceLayer;
 import com.google.cloud.tools.jib.image.ReferenceNoDiffIdLayer;
@@ -116,9 +117,17 @@ public class JsonToImageTranslator {
             "All layers in the manifest template must have digest set");
       }
 
+      String mediaType = layerObjectTemplate.getMediaType();
+      if (mediaType == null) {
+        mediaType =
+            LayerMediaTypes.forFormat(LayerMediaTypes.DOCKER_GZIP, manifestTemplate.getClass());
+      }
+
+      // Jib pushes the blob of a foreign layer and writes no urls, so the layer is ordinary.
       layers.add(
           new ReferenceNoDiffIdLayer(
-              new BlobDescriptor(layerObjectTemplate.getSize(), layerObjectTemplate.getDigest())));
+              new BlobDescriptor(layerObjectTemplate.getSize(), layerObjectTemplate.getDigest()),
+              LayerMediaTypes.toPlain(mediaType)));
     }
 
     List<DescriptorDigest> diffIds = containerConfigurationTemplate.getDiffIds();
@@ -133,7 +142,9 @@ public class JsonToImageTranslator {
       ReferenceNoDiffIdLayer noDiffIdLayer = layers.get(layerIndex);
       DescriptorDigest diffId = diffIds.get(layerIndex);
 
-      imageBuilder.addLayer(new ReferenceLayer(noDiffIdLayer.getBlobDescriptor(), diffId));
+      imageBuilder.addLayer(
+          new ReferenceLayer(
+              noDiffIdLayer.getBlobDescriptor(), diffId, noDiffIdLayer.getMediaType()));
     }
 
     configureBuilderWithContainerConfiguration(imageBuilder, containerConfigurationTemplate);

@@ -21,11 +21,13 @@ import com.google.cloud.tools.jib.builder.ProgressEventDispatcher;
 import com.google.cloud.tools.jib.configuration.BuildContext;
 import com.google.cloud.tools.jib.image.Image;
 import com.google.cloud.tools.jib.image.ImageTarball;
+import com.google.cloud.tools.jib.image.json.OciManifestTemplate;
 import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.concurrent.Callable;
 
 public class WriteTarFileStep implements Callable<BuildResult> {
@@ -53,6 +55,14 @@ public class WriteTarFileStep implements Callable<BuildResult> {
 
     try (ProgressEventDispatcher ignored =
         progressEventDispatcherFactory.create("writing to tar file", 1)) {
+      // The Docker-load tarball has no layer media types.
+      if (builtImage.getImageFormat() == OciManifestTemplate.class) {
+        LayerMediaTypeWarner.warnNonStandard(
+            buildContext.getEventHandlers(),
+            OciManifestTemplate.class,
+            Collections.singletonList(builtImage));
+      }
+
       // Builds the image to a tarball.
       if (outputPath.getParent() != null) {
         Files.createDirectories(outputPath.getParent());

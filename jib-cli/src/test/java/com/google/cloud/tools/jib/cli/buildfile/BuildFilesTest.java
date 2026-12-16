@@ -16,8 +16,13 @@
 
 package com.google.cloud.tools.jib.cli.buildfile;
 
+import com.google.cloud.tools.jib.api.CacheDirectoryCreationException;
+import com.google.cloud.tools.jib.api.Containerizer;
 import com.google.cloud.tools.jib.api.InvalidImageReferenceException;
 import com.google.cloud.tools.jib.api.JibContainerBuilder;
+import com.google.cloud.tools.jib.api.JibContainerBuilderTestHelper;
+import com.google.cloud.tools.jib.api.LayerCompression;
+import com.google.cloud.tools.jib.api.RegistryImage;
 import com.google.cloud.tools.jib.api.buildplan.AbsoluteUnixPath;
 import com.google.cloud.tools.jib.api.buildplan.ContainerBuildPlan;
 import com.google.cloud.tools.jib.api.buildplan.FileEntriesLayer;
@@ -34,6 +39,8 @@ import com.google.common.collect.ImmutableSet;
 import com.google.common.io.Resources;
 import java.io.IOException;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Instant;
@@ -128,6 +135,28 @@ public class BuildFilesTest {
     Assert.assertNull(resolved.getWorkingDirectory());
     Assert.assertNull(resolved.getEntrypoint());
     Assert.assertTrue(resolved.getLayers().isEmpty());
+  }
+
+  @Test
+  public void testToJibContainerBuilder_layerCompression()
+      throws IOException, InvalidImageReferenceException, CacheDirectoryCreationException {
+    Path buildfile = tmp.newFile("jib.yaml").toPath();
+    Files.write(
+        buildfile,
+        ("apiVersion: jib/v1alpha1\n" + "kind: BuildFile\n" + "layerCompression: none\n")
+            .getBytes(StandardCharsets.UTF_8));
+    JibContainerBuilder jibContainerBuilder =
+        BuildFiles.toJibContainerBuilder(
+            buildfile.getParent(), buildfile, buildCli, commonCliOptions, consoleLogger);
+    Containerizer containerizer =
+        Containerizer.to(RegistryImage.named("test-image-ref"))
+            .setBaseImageLayersCache(tmp.newFolder().toPath())
+            .setApplicationLayersCache(tmp.newFolder().toPath());
+
+    Assert.assertEquals(
+        LayerCompression.NONE,
+        JibContainerBuilderTestHelper.toBuildContext(jibContainerBuilder, containerizer)
+            .getLayerCompression());
   }
 
   @Test

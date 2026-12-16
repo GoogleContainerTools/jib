@@ -25,6 +25,7 @@ import com.google.cloud.tools.jib.event.EventHandlers;
 import com.google.cloud.tools.jib.hash.Digests;
 import com.google.cloud.tools.jib.http.FailoverHttpClient;
 import com.google.cloud.tools.jib.http.ResponseException;
+import com.google.cloud.tools.jib.image.LayerMediaTypes;
 import com.google.cloud.tools.jib.image.json.ManifestTemplate;
 import com.google.cloud.tools.jib.image.json.V22ManifestTemplate;
 import java.io.IOException;
@@ -78,7 +79,7 @@ public class ManifestPusherIntegrationTest {
 
     // Creates a valid image manifest.
     V22ManifestTemplate expectedManifestTemplate = new V22ManifestTemplate();
-    expectedManifestTemplate.addLayer(9, testLayerBlobDigest);
+    expectedManifestTemplate.addLayer(9, testLayerBlobDigest, LayerMediaTypes.DOCKER_GZIP);
     expectedManifestTemplate.setContainerConfiguration(5, testContainerConfigurationBlobDigest);
 
     // Pushes the BLOBs.

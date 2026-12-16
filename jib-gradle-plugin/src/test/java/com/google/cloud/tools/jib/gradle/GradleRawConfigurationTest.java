@@ -16,6 +16,7 @@
 
 package com.google.cloud.tools.jib.gradle;
 
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.plugins.common.AuthProperty;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Sets;
@@ -93,6 +94,7 @@ public class GradleRawConfigurationTest {
     Mockito.when(containerParameters.getMainClass()).thenReturn("com.example.Main");
     Mockito.when(containerParameters.getPorts()).thenReturn(Arrays.asList("80/tcp", "0"));
     Mockito.when(containerParameters.getUser()).thenReturn("admin:wheel");
+    Mockito.when(containerParameters.getLayerCompression()).thenReturn("ZSTD");
     Mockito.when(containerParameters.getFilesModificationTime()).thenReturn(filesModificationTime);
     Mockito.when(filesModificationTime.get()).thenReturn("2011-12-03T22:42:05Z");
     Mockito.when(containerParameters.getCreationTime()).thenReturn(creationTime);
@@ -118,6 +120,7 @@ public class GradleRawConfigurationTest {
 
     Assert.assertTrue(rawConfiguration.getAllowInsecureRegistries());
     Assert.assertEquals("/app/root", rawConfiguration.getAppRoot());
+    Assert.assertEquals(LayerCompression.ZSTD, rawConfiguration.getLayerCompression());
     Assert.assertEquals(Arrays.asList("java", "Main"), rawConfiguration.getEntrypoint().get());
     Assert.assertEquals(
         new HashMap<>(ImmutableMap.of("currency", "dollar")), rawConfiguration.getEnvironment());

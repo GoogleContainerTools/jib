@@ -16,12 +16,14 @@
 
 package com.google.cloud.tools.jib.builder.steps;
 
+import com.google.cloud.tools.jib.api.LogEvent;
 import com.google.cloud.tools.jib.blob.BlobDescriptor;
 import com.google.cloud.tools.jib.builder.ProgressEventDispatcher;
 import com.google.cloud.tools.jib.configuration.BuildContext;
 import com.google.cloud.tools.jib.event.EventHandlers;
 import com.google.cloud.tools.jib.image.Image;
 import com.google.cloud.tools.jib.image.Layer;
+import com.google.cloud.tools.jib.image.LayerMediaTypes;
 import com.google.cloud.tools.jib.image.json.ManifestTemplate;
 import com.google.cloud.tools.jib.image.json.V22ManifestListTemplate;
 import com.google.cloud.tools.jib.image.json.V22ManifestTemplate;
@@ -43,6 +45,7 @@ public class BuildManifestListOrSingleManifestStepTest {
   @Mock private ProgressEventDispatcher.Factory progressDispatcherFactory;
   @Mock private BuildContext buildContext;
   @Mock private Layer layer;
+  @Mock private EventHandlers eventHandlers;
 
   private Image image1;
   private Image image2;
@@ -52,6 +55,7 @@ public class BuildManifestListOrSingleManifestStepTest {
     Mockito.when(buildContext.getEventHandlers()).thenReturn(EventHandlers.NONE);
     Mockito.doReturn(V22ManifestTemplate.class).when(buildContext).getTargetFormat();
     Mockito.when(layer.getBlobDescriptor()).thenReturn(new BlobDescriptor(0, null));
+    Mockito.when(layer.getMediaType()).thenReturn(LayerMediaTypes.DOCKER_GZIP);
 
     image1 =
         Image.builder(V22ManifestTemplate.class)
@@ -159,5 +163,55 @@ public class BuildManifestListOrSingleManifestStepTest {
     } catch (IllegalStateException ex) {
       Assert.assertEquals("no images given", ex.getMessage());
     }
+  }
+
+  @Test
+  public void testCall_warnsOncePerNonStandardLayerType() throws IOException {
+    Mockito.when(buildContext.getEventHandlers()).thenReturn(eventHandlers);
+    Mockito.when(layer.getMediaType()).thenReturn("application/vnd.oci.image.layer.v1.tar+foo");
+
+    new BuildManifestListOrSingleManifestStep(
+            buildContext, progressDispatcherFactory, Arrays.asList(image1, image2))
+        .call();
+
+    Mockito.verify(eventHandlers)
+        .dispatch(
+            LogEvent.warn(
+                "Layer media type 'application/vnd.oci.image.layer.v1.tar+foo' is not a standard "
+                    + "Docker layer type; registries and runtimes may not accept it."));
+  }
+
+  @Test
+  public void testCall_zstdLayerTypeDoesNotWarn() throws IOException {
+    Mockito.when(buildContext.getEventHandlers()).thenReturn(eventHandlers);
+    Mockito.when(layer.getMediaType()).thenReturn(LayerMediaTypes.OCI_ZSTD);
+
+    new BuildManifestListOrSingleManifestStep(
+            buildContext, progressDispatcherFactory, Arrays.asList(image1))
+        .call();
+
+    Mockito.verify(eventHandlers, Mockito.never())
+        .dispatch(
+            Mockito.argThat(
+                event ->
+                    event instanceof LogEvent
+                        && ((LogEvent) event).getLevel() == LogEvent.Level.WARN));
+  }
+
+  @Test
+  public void testCall_standardLayerTypesDoNotWarn() throws IOException {
+    Mockito.when(buildContext.getEventHandlers()).thenReturn(eventHandlers);
+    Mockito.when(layer.getMediaType()).thenReturn(LayerMediaTypes.OCI_GZIP);
+
+    new BuildManifestListOrSingleManifestStep(
+            buildContext, progressDispatcherFactory, Arrays.asList(image1, image2))
+        .call();
+
+    Mockito.verify(eventHandlers, Mockito.never())
+        .dispatch(
+            Mockito.argThat(
+                event ->
+                    event instanceof LogEvent
+                        && ((LogEvent) event).getLevel() == LogEvent.Level.WARN));
   }
 }

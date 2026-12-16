@@ -83,6 +83,7 @@ public class JibPluginConfigurationTest {
     assertThat(testPluginConfiguration.getContainerizingMode()).isEqualTo("exploded");
     assertThat(testPluginConfiguration.getFilesModificationTime()).isEqualTo("EPOCH_PLUS_SECOND");
     assertThat(testPluginConfiguration.getCreationTime()).isEqualTo("EPOCH");
+    assertThat(testPluginConfiguration.getLayerCompression()).isEqualTo("gzip");
     assertThat(testPluginConfiguration.getInjectedPluginExtensions()).isEmpty();
     assertThat(testPluginConfiguration.getBaseImageCredHelperConfig().getHelperName())
         .isEqualTo(Optional.empty());
@@ -135,6 +136,8 @@ public class JibPluginConfigurationTest {
         .inOrder();
     sessionSystemProperties.put("jib.container.format", "format");
     assertThat(testPluginConfiguration.getFormat()).isEqualTo("format");
+    sessionSystemProperties.put("jib.container.layerCompression", "zstd");
+    assertThat(testPluginConfiguration.getLayerCompression()).isEqualTo("zstd");
     sessionSystemProperties.put("jib.container.jvmFlags", "flag1,flag2,flag3");
     assertThat(testPluginConfiguration.getJvmFlags())
         .containsExactly("flag1", "flag2", "flag3")
@@ -258,6 +261,8 @@ public class JibPluginConfigurationTest {
         .inOrder();
     project.getProperties().setProperty("jib.container.format", "format");
     assertThat(testPluginConfiguration.getFormat()).isEqualTo("format");
+    project.getProperties().setProperty("jib.container.layerCompression", "zstd");
+    assertThat(testPluginConfiguration.getLayerCompression()).isEqualTo("zstd");
     project.getProperties().setProperty("jib.container.jvmFlags", "flag1,flag2,flag3");
     assertThat(testPluginConfiguration.getJvmFlags())
         .containsExactly("flag1", "flag2", "flag3")
@@ -374,6 +379,8 @@ public class JibPluginConfigurationTest {
         .inOrder();
     sessionUserProperties.put("jib.container.format", "format");
     assertThat(testPluginConfiguration.getFormat()).isEqualTo("format");
+    sessionUserProperties.put("jib.container.layerCompression", "zstd");
+    assertThat(testPluginConfiguration.getLayerCompression()).isEqualTo("zstd");
     sessionUserProperties.put("jib.container.jvmFlags", "flag1,flag2,flag3");
     assertThat(testPluginConfiguration.getJvmFlags())
         .containsExactly("flag1", "flag2", "flag3")

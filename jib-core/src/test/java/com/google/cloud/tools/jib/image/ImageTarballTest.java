@@ -30,6 +30,7 @@ import com.google.cloud.tools.jib.image.json.V22ManifestTemplate;
 import com.google.cloud.tools.jib.json.JsonTemplateMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.io.ByteStreams;
 import com.google.common.io.CharStreams;
 import com.google.common.io.Resources;
 import java.io.ByteArrayInputStream;
@@ -42,6 +43,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.DigestException;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.stream.Collectors;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.junit.Assert;
@@ -143,8 +147,50 @@ public class ImageTarballTest {
   }
 
   @Test
+  public void testWriteTo_oci_keepsZstdLayerMediaType()
+      throws InvalidImageReferenceException, IOException, LayerPropertyNotFoundException {
+    Mockito.when(mockLayer1.getMediaType()).thenReturn(LayerMediaTypes.OCI_ZSTD);
+    Mockito.when(mockLayer2.getMediaType()).thenReturn(LayerMediaTypes.DOCKER_GZIP);
+    Image testImage =
+        Image.builder(OciManifestTemplate.class).addLayer(mockLayer1).addLayer(mockLayer2).build();
+    ImageTarball imageTarball =
+        new ImageTarball(testImage, ImageReference.parse("my/image:tag"), ImmutableSet.of("tag"));
+
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    imageTarball.writeTo(out);
+
+    Map<String, byte[]> entries = new HashMap<>();
+    try (TarArchiveInputStream tarArchiveInputStream =
+        new TarArchiveInputStream(new ByteArrayInputStream(out.toByteArray()))) {
+      for (TarArchiveEntry entry = tarArchiveInputStream.getNextEntry();
+          entry != null;
+          entry = tarArchiveInputStream.getNextEntry()) {
+        entries.put(entry.getName(), ByteStreams.toByteArray(tarArchiveInputStream));
+      }
+    }
+    OciIndexTemplate index =
+        JsonTemplateMapper.readJson(
+            new String(entries.get("index.json"), StandardCharsets.UTF_8), OciIndexTemplate.class);
+    String manifestHash = index.getManifests().get(0).getDigest().getHash();
+    OciManifestTemplate manifest =
+        JsonTemplateMapper.readJson(
+            new String(entries.get("blobs/sha256/" + manifestHash), StandardCharsets.UTF_8),
+            OciManifestTemplate.class);
+
+    Assert.assertEquals(
+        ImmutableList.of(
+            "application/vnd.oci.image.layer.v1.tar+zstd",
+            "application/vnd.oci.image.layer.v1.tar+gzip"),
+        manifest.getLayers().stream()
+            .map(BuildableManifestTemplate.ContentDescriptorTemplate::getMediaType)
+            .collect(Collectors.toList()));
+  }
+
+  @Test
   public void testWriteTo_oci()
       throws InvalidImageReferenceException, IOException, LayerPropertyNotFoundException {
+    Mockito.when(mockLayer1.getMediaType()).thenReturn(LayerMediaTypes.DOCKER_GZIP);
+    Mockito.when(mockLayer2.getMediaType()).thenReturn(LayerMediaTypes.DOCKER_GZIP);
     Image testImage =
         Image.builder(OciManifestTemplate.class).addLayer(mockLayer1).addLayer(mockLayer2).build();
     ImageTarball imageTarball =

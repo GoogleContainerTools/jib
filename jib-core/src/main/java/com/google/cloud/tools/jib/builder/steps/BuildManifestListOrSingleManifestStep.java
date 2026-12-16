@@ -58,6 +58,8 @@ class BuildManifestListOrSingleManifestStep implements Callable<ManifestTemplate
         ProgressEventDispatcher ignored2 =
             progressEventDispatcherFactory.create(
                 "building a manifest list or a single manifest", 1)) {
+      LayerMediaTypeWarner.warnNonStandard(
+          eventHandlers, buildContext.getTargetFormat(), builtImages);
 
       if (builtImages.size() == 1) {
         eventHandlers.dispatch(LogEvent.info("Building a single manifest"));

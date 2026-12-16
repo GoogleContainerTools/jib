@@ -20,7 +20,9 @@ import static com.google.common.truth.Truth.assertThat;
 
 import com.google.cloud.tools.jib.api.DescriptorDigest;
 import com.google.cloud.tools.jib.api.ImageReference;
+import com.google.cloud.tools.jib.api.LayerCompression;
 import com.google.cloud.tools.jib.blob.Blobs;
+import com.google.cloud.tools.jib.image.LayerMediaTypes;
 import com.google.cloud.tools.jib.image.json.BuildableManifestTemplate.ContentDescriptorTemplate;
 import com.google.cloud.tools.jib.image.json.ContainerConfigurationTemplate;
 import com.google.cloud.tools.jib.image.json.ImageMetadataTemplate;
@@ -348,7 +350,8 @@ public class CacheStorageReaderTest {
     }
 
     // Checks that the CachedLayer is retrieved correctly.
-    Optional<CachedLayer> optionalCachedLayer = cacheStorageReader.retrieve(layerDigest);
+    Optional<CachedLayer> optionalCachedLayer =
+        cacheStorageReader.retrieve(layerDigest, LayerMediaTypes.DOCKER_GZIP);
     Assert.assertTrue(optionalCachedLayer.isPresent());
     Assert.assertEquals(layerDigest, optionalCachedLayer.get().getDigest());
     Assert.assertEquals(layerDiffId, optionalCachedLayer.get().getDiffId());
@@ -358,7 +361,7 @@ public class CacheStorageReaderTest {
     // Checks that multiple .layer files means the cache is corrupted.
     Files.createFile(cacheStorageFiles.getLayerFile(layerDigest, layerDigest));
     try {
-      cacheStorageReader.retrieve(layerDigest);
+      cacheStorageReader.retrieve(layerDigest, LayerMediaTypes.DOCKER_GZIP);
       Assert.fail("Should have thrown CacheCorruptedException");
 
     } catch (CacheCorruptedException ex) {
@@ -384,6 +387,9 @@ public class CacheStorageReaderTest {
             localDirectory.resolve(layerDiffId.getHash()).resolve(layerDigest.getHash()))) {
       out.write("layerBlob".getBytes(StandardCharsets.UTF_8));
     }
+    Files.write(
+        cacheStorageFiles.getCompressionFile(localDirectory.resolve(layerDiffId.getHash())),
+        "gzip".getBytes(StandardCharsets.UTF_8));
 
     // Checks that the CachedLayer is retrieved correctly.
     Optional<CachedLayer> optionalCachedLayer = cacheStorageReader.retrieveTarLayer(layerDiffId);
@@ -408,6 +414,106 @@ public class CacheStorageReaderTest {
                   + " in directory: "
                   + localDirectory.resolve(layerDiffId.getHash())));
     }
+  }
+
+  @Test
+  public void testRetrieveWithCompression_fileContents()
+      throws IOException, CacheCorruptedException {
+    Path layerDirectory = cacheStorageFiles.getLayerDirectory(layerDigest1);
+    Files.createDirectories(layerDirectory);
+    Files.write(
+        cacheStorageFiles.getLayerFile(layerDigest1, layerDigest2),
+        "layerBlob".getBytes(StandardCharsets.UTF_8));
+    Path compressionFile = cacheStorageFiles.getCompressionFile(layerDirectory);
+
+    Assert.assertFalse(
+        cacheStorageReader
+            .retrieveWithCompression(layerDigest1, LayerCompression.GZIP)
+            .isPresent());
+
+    Files.write(compressionFile, new byte[0]);
+    Assert.assertFalse(
+        cacheStorageReader
+            .retrieveWithCompression(layerDigest1, LayerCompression.GZIP)
+            .isPresent());
+
+    Files.write(compressionFile, "gzip".getBytes(StandardCharsets.UTF_8));
+    CachedLayer cachedLayer =
+        cacheStorageReader
+            .retrieveWithCompression(layerDigest1, LayerCompression.GZIP)
+            .orElseThrow(AssertionError::new);
+    Assert.assertEquals(layerDigest1, cachedLayer.getDigest());
+    Assert.assertEquals(layerDigest2, cachedLayer.getDiffId());
+    Assert.assertEquals("application/vnd.oci.image.layer.v1.tar+gzip", cachedLayer.getMediaType());
+
+    Files.write(compressionFile, "GZIP\n".getBytes(StandardCharsets.UTF_8));
+    Assert.assertTrue(
+        cacheStorageReader
+            .retrieveWithCompression(layerDigest1, LayerCompression.GZIP)
+            .isPresent());
+
+    Files.write(compressionFile, "zstd".getBytes(StandardCharsets.UTF_8));
+    Assert.assertFalse(
+        cacheStorageReader
+            .retrieveWithCompression(layerDigest1, LayerCompression.GZIP)
+            .isPresent());
+
+    Files.write(compressionFile, new byte[3]);
+    Assert.assertFalse(
+        cacheStorageReader
+            .retrieveWithCompression(layerDigest1, LayerCompression.GZIP)
+            .isPresent());
+  }
+
+  @Test
+  public void testRetrieveTarLayer_fileContents() throws IOException, CacheCorruptedException {
+    DescriptorDigest diffId = layerDigest2;
+    Path layerDirectory = cacheStorageFiles.getLocalDirectory().resolve(diffId.getHash());
+    Files.createDirectories(layerDirectory);
+    Files.write(
+        layerDirectory.resolve(layerDigest1.getHash()),
+        "layerBlob".getBytes(StandardCharsets.UTF_8));
+    Path compressionFile = cacheStorageFiles.getCompressionFile(layerDirectory);
+
+    Assert.assertFalse(cacheStorageReader.retrieveTarLayer(diffId).isPresent());
+
+    Files.write(compressionFile, new byte[0]);
+    Assert.assertFalse(cacheStorageReader.retrieveTarLayer(diffId).isPresent());
+
+    Files.write(compressionFile, new byte[3]);
+    Assert.assertFalse(cacheStorageReader.retrieveTarLayer(diffId).isPresent());
+
+    Files.write(compressionFile, "gzip".getBytes(StandardCharsets.UTF_8));
+    Assert.assertEquals(
+        "application/vnd.oci.image.layer.v1.tar+gzip",
+        cacheStorageReader
+            .retrieveTarLayer(diffId)
+            .orElseThrow(AssertionError::new)
+            .getMediaType());
+
+    Files.write(compressionFile, "GZIP\n".getBytes(StandardCharsets.UTF_8));
+    Assert.assertEquals(
+        "application/vnd.oci.image.layer.v1.tar+gzip",
+        cacheStorageReader
+            .retrieveTarLayer(diffId)
+            .orElseThrow(AssertionError::new)
+            .getMediaType());
+
+    Files.write(compressionFile, "zstd".getBytes(StandardCharsets.UTF_8));
+    Assert.assertEquals(
+        "application/vnd.oci.image.layer.v1.tar+zstd",
+        cacheStorageReader
+            .retrieveTarLayer(diffId)
+            .orElseThrow(AssertionError::new)
+            .getMediaType());
+
+    Files.write(compressionFile, "none".getBytes(StandardCharsets.UTF_8));
+    Assert.assertEquals(
+        "application/vnd.oci.image.layer.v1.tar",
+        cacheStorageReader
+            .retrieveTarLayer(diffId)
+            .orElseThrow(AssertionError::new)
+            .getMediaType());
   }
 
   @Test
