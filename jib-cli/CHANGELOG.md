@@ -6,9 +6,28 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 ### Changed
-- Changed the default project cache directory from `java.io.tmpdir` to a user-private subdirectory under the XDG cache home (`Containerizer.DEFAULT_BASE_CACHE_DIRECTORY`) with owner-only permissions on POSIX filesystems. (#4557)
 
 ### Fixed
+
+## 0.14.0
+
+### Added
+- Added default base image for Java 25 (`eclipse-temurin:25-jre`) ([#4436](https://github.com/GoogleContainerTools/jib/pull/4436)).
+- Added support for Java 25 main methods in bundled jib-core ([#4432](https://github.com/GoogleContainerTools/jib/pull/4432)).
+- Automatically select the image matching the local Docker daemon OS and architecture when building multi-platform images to Docker ([#4249](https://github.com/GoogleContainerTools/jib/pull/4249)).
+
+### Changed
+- Changed the default project cache directory from `java.io.tmpdir` to a user-private subdirectory under the XDG cache home (`Containerizer.DEFAULT_BASE_CACHE_DIRECTORY`) with owner-only permissions on POSIX filesystems ([#4557](https://github.com/GoogleContainerTools/jib/pull/4557)).
+- Changed the default application layers cache directory in bundled jib-core from `java.io.tmpdir` to a user-private subdirectory under `DEFAULT_BASE_CACHE_DIRECTORY` with owner-only permissions on POSIX filesystems ([#4556](https://github.com/GoogleContainerTools/jib/pull/4556)).
+- Switched release build provenance from the archived `slsa-framework/slsa-github-generator` to GitHub artifact attestations (SLSA Build Level 2, verified with `gh attestation verify`) ([#4568](https://github.com/GoogleContainerTools/jib/pull/4568)).
+- Updated Jackson BOM to 2.21.1 ([#4495](https://github.com/GoogleContainerTools/jib/pull/4495)).
+- Updated `org.ow2.asm:asm` to 9.9 ([#4418](https://github.com/GoogleContainerTools/jib/pull/4418), [#4432](https://github.com/GoogleContainerTools/jib/pull/4432)).
+
+### Fixed
+- Do not send OAuth2 refresh tokens over plain HTTP unless `--send-credentials-over-http` (`-DsendCredentialsOverHttp=true`) is set ([#4542](https://github.com/GoogleContainerTools/jib/pull/4542)).
+- Ignore unknown `artifactType` field in manifest descriptors ([#4509](https://github.com/GoogleContainerTools/jib/pull/4509)).
+- Allow pushing images with a different architecture or OS to the Docker daemon ([#4268](https://github.com/GoogleContainerTools/jib/pull/4268)).
+- Added a timeout when reading Docker info and fixed Windows deadlocks when executing Docker commands ([#4288](https://github.com/GoogleContainerTools/jib/pull/4288), [#4319](https://github.com/GoogleContainerTools/jib/pull/4319), [#4351](https://github.com/GoogleContainerTools/jib/pull/4351)).
 
 ## 0.13.0
 
