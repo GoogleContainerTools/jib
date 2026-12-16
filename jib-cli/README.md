@@ -57,9 +57,9 @@ Most users should download a ZIP archive (Java application). We are working on r
 
 A JRE is required to run this Jib CLI distribution.
 
-Find the [latest jib-cli 0.13.0 release](https://github.com/GoogleContainerTools/jib/releases/latest) on the [Releases page](https://github.com/GoogleContainerTools/jib/releases) and download `jib-jre-<version>.zip`.
+Find the [latest jib-cli 0.14.0 release](https://github.com/GoogleContainerTools/jib/releases/tag/v0.14.0-cli) on the [Releases page](https://github.com/GoogleContainerTools/jib/releases) and download `jib-jre-<version>.zip`.
 
-Unzip the zip file. The zip file contains the `jib` (`jib.bat` for Windows) script at `jib/bin/`. Optionally, add the binary directory to your `$PATH` so that you can call `jib` from anywhere.
+Unzip the zip file. The zip file contains the `jib` (`jib.bat` for Windows) script at `jib-<version>/bin/`. Optionally, add the binary directory to your `$PATH` so that you can call `jib` from anywhere.
 
 Starting with 0.14.0, we generate [SLSA](https://slsa.dev/) build provenance using [GitHub artifact attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations) during the release process. To verify a release binary with the [GitHub CLI](https://cli.github.com/):
 ```shell
