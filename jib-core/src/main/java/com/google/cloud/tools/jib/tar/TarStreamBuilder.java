@@ -37,23 +37,22 @@ public class TarStreamBuilder {
   private final LinkedHashMap<TarArchiveEntry, Blob> archiveMap = new LinkedHashMap<>();
 
   /**
-   * Writes each entry in the filesystem to the tarball archive stream.
+   * Writes all entries as a tar archive without closing {@code out}.
    *
    * @param out the stream to write to.
    * @throws IOException if building the tarball fails.
    */
   public void writeAsTarArchiveTo(OutputStream out) throws IOException {
-    try (TarArchiveOutputStream tarArchiveOutputStream =
-        new TarArchiveOutputStream(out, StandardCharsets.UTF_8.name())) {
-      // Enables PAX extended headers to support long file names.
-      tarArchiveOutputStream.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX);
-      tarArchiveOutputStream.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX);
-      for (Map.Entry<TarArchiveEntry, Blob> entry : archiveMap.entrySet()) {
-        tarArchiveOutputStream.putArchiveEntry(entry.getKey());
-        entry.getValue().writeTo(tarArchiveOutputStream);
-        tarArchiveOutputStream.closeArchiveEntry();
-      }
+    TarArchiveOutputStream tarArchiveOutputStream =
+        new TarArchiveOutputStream(out, StandardCharsets.UTF_8.name());
+    tarArchiveOutputStream.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX);
+    tarArchiveOutputStream.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX);
+    for (Map.Entry<TarArchiveEntry, Blob> entry : archiveMap.entrySet()) {
+      tarArchiveOutputStream.putArchiveEntry(entry.getKey());
+      entry.getValue().writeTo(tarArchiveOutputStream);
+      tarArchiveOutputStream.closeArchiveEntry();
     }
+    tarArchiveOutputStream.finish();
   }
 
   /**
