@@ -129,6 +129,10 @@ public class ImageReference {
       registry = DOCKER_HUB_REGISTRY;
     }
 
+    // Canonicalize registry aliases (e.g., docker.io -> registry-1.docker.io) before checking for
+    // Docker Hub's implicit 'library/' repository prefix.
+    registry = RegistryAliasGroup.getHost(registry);
+
     /*
      * For Docker Hub, if the repository is only one component, then it should be prefixed with
      * 'library/'.
