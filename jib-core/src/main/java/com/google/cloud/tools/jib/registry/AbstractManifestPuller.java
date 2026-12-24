@@ -35,6 +35,7 @@ import com.google.cloud.tools.jib.image.json.V22ManifestTemplate;
 import com.google.cloud.tools.jib.json.JsonTemplateMapper;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.security.DigestException;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -98,6 +99,22 @@ abstract class AbstractManifestPuller<T extends ManifestTemplate, R>
     ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
     DescriptorDigest digest =
         Digests.computeDigest(response.getBody(), byteArrayOutputStream).getDigest();
+
+    if (imageQualifier.contains("sha256:")) {
+      try {
+        DescriptorDigest expectedDigest = DescriptorDigest.fromDigest(imageQualifier);
+        if (!digest.equals(expectedDigest)) {
+          throw new IOException(
+              "manifest digest mismatch: requested "
+                  + imageQualifier
+                  + " but received "
+                  + digest);
+        }
+      } catch (DigestException e) {
+        throw new IOException("invalid digest in image qualifier: " + imageQualifier, e);
+      }
+    }
+
     String jsonString = byteArrayOutputStream.toString(StandardCharsets.UTF_8.name());
     T manifestTemplate = getManifestTemplateFromJson(jsonString);
     return computeReturn(new ManifestAndDigest<>(manifestTemplate, digest));
