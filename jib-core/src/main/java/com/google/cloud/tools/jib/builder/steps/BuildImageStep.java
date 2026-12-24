@@ -93,7 +93,7 @@ class BuildImageStep implements Callable<Image> {
       int nonEmptyLayerCount = 0;
       for (HistoryEntry historyObject : baseImage.getHistory()) {
         imageBuilder.addHistory(historyObject);
-        if (!historyObject.hasCorrespondingLayer()) {
+        if (historyObject.hasCorrespondingLayer()) {
           nonEmptyLayerCount++;
         }
       }
