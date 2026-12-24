@@ -113,8 +113,8 @@ public class HistoryEntry implements JsonTemplate {
   private String comment;
 
   /**
-   * Whether or not the entry corresponds to a layer in the container ({@code @Nullable Boolean} to
-   * make field optional).
+   * Whether or not the entry is an empty layer, that is, it does not correspond to a layer in the
+   * container ({@code @Nullable Boolean} to make field optional).
    */
   @JsonProperty("empty_layer")
   @Nullable
@@ -142,7 +142,7 @@ public class HistoryEntry implements JsonTemplate {
    */
   @JsonIgnore
   public boolean hasCorrespondingLayer() {
-    return emptyLayer == null ? false : emptyLayer;
+    return !Boolean.TRUE.equals(emptyLayer);
   }
 
   @Override
